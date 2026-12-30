@@ -64,6 +64,28 @@ local function kill_card(cl, story)
     end)
 end
 
+local function route_card(cl)
+    kit.card("Stay on route", function()
+        W.toggle(cl, "boss_lock", "Stay on the way to the boss")
+        kit.reveal("route_boss", cl.boss_lock, function()
+            W.number(cl, "boss_lock_range", "Lock within", { min=30, max=300, unit="cells" })
+            W.toggle(cl, "route_loot", "Pick up loot on the way")
+            kit.reveal("route_loot", cl.route_loot, function()
+                W.number(cl, "route_loot_range", "Nearby loot within", { min=5, max=40, unit="cells" })
+                W.number(cl, "route_value", "Allow detours from", { min=0.05, max=1000, decimals=2, step=0.05, unit="div" })
+            end)
+        end)
+        W.toggle(cl, "avoid_return", "Defer activities behind me")
+        kit.reveal("route_return", cl.avoid_return, function()
+            W.number(cl, "return_range", "After passing by", { min=15, max=200, unit="cells" })
+        end)
+        W.toggle(cl, "near_chests", "Only ordinary chests nearby")
+        kit.reveal("route_chest", cl.near_chests, function()
+            W.number(cl, "chest_range", "Open chests within", { min=5, max=70, unit="cells" })
+        end)
+    end)
+end
+
 local function leave_card(cl)
     kit.card("When does it leave?", function()
         W.toggle(cl, "require_completed", "Not before the map is completed")
@@ -146,6 +168,7 @@ function P.draw()
             end)
         else
             leave_card(cl)
+            route_card(cl)
         end
     end)
 end

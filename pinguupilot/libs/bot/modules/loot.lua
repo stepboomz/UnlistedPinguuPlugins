@@ -270,6 +270,13 @@ local function scan(ctx, mc)
         local p = v and pos_of(e)
         if p then
             local row = { id = id, x = p.x, y = p.y, name = v.name, why = v.why, value = v.item and v.item.value, item = v.item, gold = v.gold }
+            local c = ctx.cfg.clearing
+            if not v.gold and row.value == nil and c.boss_lock and c.route_loot and ctx.cfg.strategy ~= "Story" then
+                if not v.route_priced then
+                    v.route_value, v.route_priced = Items.value(e:get_item()), true
+                end
+                row.value = v.route_value
+            end
             if v.gold then golds[#golds + 1] = row else found[#found + 1] = row end
         end
     end
@@ -354,7 +361,7 @@ function M.propose(ctx, out)
                 local far = Move.dist(ctx.pos, f)
                 out[#out + 1] = {
                     key = "loot:" .. id, kind = "loot", label = "Loot " .. tostring(f.name) .. " (" .. tostring(f.why) .. ")" .. (far > 80 and " (remembered)" or ""), entity_id = id,
-                    cell = { x = f.x, y = f.y }, value = f.value, data = f, collect = true, interrupt = far <= PICKUP_RANGE, grab = healthy and far <= GRAB_RANGE,
+                    cell = { x = f.x, y = f.y }, value = f.value, data = f, can_grab = healthy, collect = true, interrupt = far <= PICKUP_RANGE, grab = healthy and far <= GRAB_RANGE,
                     score = ctx.score(100, prio, far),
                 }
             else

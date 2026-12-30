@@ -51,6 +51,7 @@ return Pickup.module({
                     if (RANK[c.rarity or "normal"] or 1) >= min or (league and mc.league_any) then
                         local row = Pickup.entity_row(e, "Open " .. tostring(c.name or "chest"), 100)
                         if row then
+                            row.league = league
                             if in_range(e) then
                                 row.interrupt = true
                                 row.force = true

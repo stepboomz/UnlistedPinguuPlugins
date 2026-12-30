@@ -836,7 +836,7 @@ end
 local function emit_fight(ctx, out, r, pri, lane)
     local worth = score(ctx, pri, r.cell) * (lane or 1)
     if r.icon then
-        out[#out + 1] = { key = "icon:" .. r.icon, kind = "icon", label = r.label, cell = r.cell, icon = r.icon, score = worth }
+        out[#out + 1] = { key = "icon:" .. r.icon, kind = "icon", label = r.label, cell = r.cell, icon = r.icon, completion_icon = r.boss, score = worth }
     else
         out[#out + 1] = { key = "fight:" .. r.id, kind = "fight", retry_path = not r.boss, label = r.label, entity_id = r.id, cell = r.cell, boss = r.boss, score = worth }
     end

@@ -100,6 +100,8 @@ Store.register("", {
         time_limit = 10, require_completed = true, explore_pct = 0, kill_bosses = true, kill_rares = true,
         kill_nearby = true, nearby_distance = 35, mob_limit = 0, max_deaths = 3, leave_when_full = true, town_when_full = true, wake_radius = 30,
         fight_distance = 10, circle = true, objectives_only = false,
+        boss_lock = true, boss_lock_range = 120, avoid_return = true, return_range = 50,
+        near_chests = true, chest_range = 15, route_loot = true, route_loot_range = 25, route_value = 2,
     },
     overlay = { enabled = true, style = "full", way = true },
     evade = {
@@ -1733,7 +1735,7 @@ local function map_tick(ctx)
     if reason and ph and Bot.enabled(ph) and ph.hold_exit(ctx, reason) then reason = nil end
     Objectives.update(ctx, Bot.map, Store.module("device").strategy)
     local loot_waiting = false
-    local list = Tasks.collect(Bot.modules, ctx)
+    local list = Tasks.collect(Bot.modules, ctx, reason == "map done")
     for _, t in ipairs(list) do
         if not Tasks.blacklist[t.key] and not Tasks.done[t.key] and t.module.id ~= "clear" and (t.collect or t.module.id == "loot" or (t.score or 0) > 2) then loot_waiting = true end
     end

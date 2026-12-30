@@ -155,5 +155,15 @@
   "@nearby": "ใกล้ตัว",
   "@route": "ระหว่างทาง",
   "@uncover": "กำลังเปิด Atlas",
-  "@modified": "แผนที่ปรับแต่ง"
+  "@modified": "แผนที่ปรับแต่ง",
+  "Stay on route": "การเดินไปหาบอส",
+  "Stay on the way to the boss": "มุ่งหน้าไปหาบอสต่อ",
+  "Lock within": "เริ่มล็อกเป้าในระยะ",
+  "Pick up loot on the way": "แวะเก็บของระหว่างทาง",
+  "Nearby loot within": "ระยะเก็บของใกล้ตัว",
+  "Allow detours from": "แวะเก็บของมูลค่าตั้งแต่",
+  "Defer activities behind me": "เลื่อนกิจกรรมที่เดินผ่าน",
+  "After passing by": "เมื่อเลยมาเกิน",
+  "Only ordinary chests nearby": "เปิดหีบทั่วไปเฉพาะใกล้ตัว",
+  "Open chests within": "ระยะเปิดหีบ"
 }

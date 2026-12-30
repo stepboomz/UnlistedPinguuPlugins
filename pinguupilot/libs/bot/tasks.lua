@@ -1,4 +1,5 @@
 local Trace = require("bot.trace")
+local Route = require("bot.route")
 local Tasks = {}
 
 local SWITCH_MARGIN = 1.3
@@ -58,6 +59,7 @@ local function straight(a, b)
 end
 
 function Tasks.reset_costs()
+    Route.reset()
     if costs.job then pcall(costs.job.handle.cancel, costs.job.handle) end
     costs = no_costs()
     plans = {}
@@ -230,7 +232,7 @@ local function usable(task)
         and (Tasks.waiting[task.key] == nil or core.get_update_time() >= Tasks.waiting[task.key])
 end
 
-function Tasks.collect(modules, ctx)
+function Tasks.collect(modules, ctx, completed)
     local list = {}
     plan_due(modules, ctx)
     for _, m in ipairs(modules) do
@@ -242,6 +244,7 @@ function Tasks.collect(modules, ctx)
     end
     pcall(apply_distance, list, ctx)
     table.sort(list, function(a, b) return a.score > b.score end)
+    list = Route.filter(list, ctx, Tasks.current, completed)
     Tasks.proposals = list
     return list
 end
@@ -336,6 +339,7 @@ function Tasks.choose(list)
             end
             cur.unreachable = fresh.unreachable
         end
+        if best and Route.detour(cur,best) then return switch(cur,best,now) end
         local held = now - (cur.chosen_at or 0) < MIN_HOLD_MS
         if best and best.key ~= cur.key and ((best.grab and not cur.grab) or (best.interrupt and not cur.interrupt and not holding(cur, best, now)) or (not held and not holding(cur, best, now) and best.score > cur.score * SWITCH_MARGIN and not staying(cur, best, now))) then return switch(cur, best, now) end
         return cur
@@ -350,6 +354,7 @@ function Tasks.finish(task, status, note)
         if not task.repeatable then Tasks.done[task.key] = true end
         if task.module and task.module.id == "doors" then Tasks.reopen() end
     elseif status == "fail" then
+        Route.failed(task.key, core.get_update_time())
         if tostring(note):find("no_way", 1, true) then Tasks.no_way[task.key] = true end
         local counts, limit = Tasks.failed, task.max_fails or FAILS_TO_BLACKLIST
         if task.retry_path and Tasks.path_blocked(note) then counts, limit = Tasks.path_fails, PATH_TRIES end
