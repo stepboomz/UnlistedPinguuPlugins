@@ -762,17 +762,18 @@ local function refresh_catalog(now, force)
     if not list then return end
     local by_id, choices, seen = {}, {}, {}
     for _, row in ipairs(list) do
-        if row.id and row.name then
+        local name = row.name or (row.id == "dodge_roll" and "Dodge Roll" or nil)
+        if row.id and name then
             local entry = by_id[row.id]
             if not entry then
-                entry = { id = row.id, name = row.name, rows = {} }
+                entry = { id = row.id, name = name, rows = {} }
                 by_id[row.id] = entry
             end
             entry.rows[#entry.rows + 1] = row
             local tag = row.id
-            if not seen[tag] and row.name:find("%w") and row.name:sub(1, 1) ~= "[" then
+            if not seen[tag] and name:find("%w") and name:sub(1, 1) ~= "[" then
                 seen[tag] = true
-                choices[#choices + 1] = { id = row.id, name = row.name }
+                choices[#choices + 1] = { id = row.id, name = name }
             end
         end
     end
@@ -1257,6 +1258,7 @@ function runner.cast(h, target, location, opts)
         if opts and opts.instant then o.path = "instant" end
         local okf, flags = pcall(h.getActionFlag, h)
         if okf and type(flags) == "number" then o.flags = flags end
+        if item.id == "dodge_roll" and o.flags == nil then o.flags = 0x0400 end
         local ok_call, r, err = pcall(core.combat.use_skill, key, tgt, ctx, o)
         if not ok_call then
             err = "bad_arg: " .. tostring(r)
