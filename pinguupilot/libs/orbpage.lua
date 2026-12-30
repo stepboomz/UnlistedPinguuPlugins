@@ -1,5 +1,6 @@
 local W = require("bot.widgets")
 local Parts = require("bot.parts")
+local Thai = require("thai")
 
 local O = {}
 
@@ -16,7 +17,7 @@ local function faded(c, a)
 end
 
 local function label(p, x, y, text, color)
-    p:text(x, y, text, { size = 12, color = color, align = "center" })
+    Thai.draw(p, x, y, text, { size = 12, color = color, align = "center" }, 100)
 end
 
 local function dotted(p, x0, y0, x1, y1, color)
@@ -75,7 +76,7 @@ local function draw_picture(p, theme, s, walking)
         local tx, ty = mx + (cx - mx) * 0.45, 40
         hops(p, mx + 8, my - 10, tx - 12, ty + 12, 2, faded(theme.warning, strength))
         p:circle(tx, ty, 8, { color = faded(theme.error, strength) })
-        p:text(tx + 16, ty - 8, "Enemy", { size = 12, color = theme.text2 })
+        Thai.draw(p, tx + 16, ty - 8, "Enemy", { size = 12, color = theme.text2 }, w - tx - 16)
     end
 
     p:circle(mx, my, 10, { color = faded(theme.success, strength) })

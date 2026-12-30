@@ -5,6 +5,7 @@ local Move = require("bot.move")
 local W = require("bot.widgets")
 local Parts = require("bot.parts")
 local D = require("draw")
+local Thai = require("thai")
 
 local G = {}
 
@@ -125,7 +126,7 @@ local function draw_top(theme, c)
         kit.canvas(nil, TOP_H, function(p)
             local w, h = p:size()
             p:rect(0, 0, w, h, { color = { 0, 0, 0, 40 }, rounding = 9, border = faded(theme.muted, 40), border_width = 1 })
-            p:text(12, h / 2 - 9, D.fit(p, r.label, w - 58, { size = 13 }), { size = 13, color = theme.text })
+            Thai.draw(p, 12, h / 2 - 9, r.label, { size = 13, color = theme.text }, w - 58)
             p:text(w - 12, h / 2 - 9, string.format("%g", r.value), { size = 13, font = "semibold", color = theme.accent, align = "right" })
         end)
     end, { min = 150, gap = 8 })

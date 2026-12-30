@@ -11,6 +11,7 @@ local W = require("bot.widgets")
 local Parts = require("bot.parts")
 local Nav = require("nav")
 local D = require("draw")
+local Thai = require("thai")
 
 local H = {}
 
@@ -307,7 +308,7 @@ end
 
 local function rate(p, right, value, label, theme)
     p:text(right, 28, value, { size = 24, font = "bold", color = theme.text, align = "right" })
-    p:text(right, 60, label, { size = 11.5, color = theme.muted, align = "right" })
+    Thai.draw(p, right, 60, label, { size = 11.5, color = theme.muted, align = "right" }, 110)
 end
 
 local function draw_rates(p, theme)
@@ -335,9 +336,9 @@ local function hero(theme)
         Pictures.draw(p, 26, 26, 52, st.picture, st.icon, color)
         local room = w - 124 - (rates and RATES_W or 0)
         p:circle(109, 25, 4, { color = Bot.running and theme.success or st.mood and color or theme.muted })
-        p:text(120, 17, st.over, { size = 12, font = "semibold", color = theme.text2 })
-        p:text(104, 35, D.fit(p, st.title, room, { size = 23, font = "bold" }), { size = 23, font = "bold", color = theme.text })
-        p:text(104, 70, D.fit(p, st.sub, room, { size = 13 }), { size = 13, color = theme.text2 })
+        Thai.draw(p, 120, 17, st.over, { size = 12, font = "semibold", color = theme.text2 }, room - 16)
+        Thai.draw(p, 104, 35, st.title, { size = 23, font = "bold", color = theme.text }, room)
+        Thai.draw(p, 104, 70, st.sub, { size = 13, color = theme.text2 }, room)
         open = rates and draw_rates(p, theme)
     end)
     if open then Nav.open("statistics") end
@@ -365,7 +366,12 @@ local function last_map_card(theme)
     local m = Bot.stats.data().maps[1]
     kit.card(m and "Your last map" or "Current map", function()
         if not m then
-            kit.empty("map", "No map yet", "Your first map shows up here.")
+            if Thai.enabled() then
+                kit.text("No map yet")
+                kit.text("Your first map shows up here.", { muted = true })
+            else
+                kit.empty("map", "No map yet", "Your first map shows up here.")
+            end
             return
         end
         kit.kv("Map", tostring(m.name))
@@ -383,7 +389,12 @@ local function map_card(theme)
         local clear = Bot.by_id.clear
         kit.columns({ 1, 2 }, function(col)
             if col == 1 then
-                kit.ring(clear and clear.explored() or 0, { size = 92, caption = "explored", color = theme.accent })
+                kit.ring(clear and clear.explored() or 0, { size = 92, caption = not Thai.enabled() and "explored" or nil, color = theme.accent })
+                if Thai.enabled() then
+                    kit.canvas(92, 21, function(p)
+                        Thai.draw(p, 46, 1, "explored", { size = 12, color = theme.muted, align = "center" }, 92)
+                    end)
+                end
                 return
             end
             kit.kv("Map", tostring(m.name))
@@ -405,7 +416,7 @@ local function story_card(theme)
         local done, total, step = story.progress(now)
         kit.columns({ 1, 2 }, function(col)
             if col == 1 then
-                kit.ring(total > 0 and done / total or 0, { size = 104, caption = done .. " of " .. total, color = theme.accent })
+                kit.ring(total > 0 and done / total or 0, { size = 104, caption = done .. (Thai.enabled() and " / " or " of ") .. total, color = theme.accent })
                 return
             end
             kit.kv("Act", story.act().act)
@@ -418,7 +429,16 @@ local function story_card(theme)
             if b.reward then kit.kv("Reward", b.reward) end
             if b.next then kit.kv("After that", b.next) end
         end)
-        if step then kit.text("Now: " .. step.name, { color = theme.text }) end
+        if step then
+            local label = "Now: " .. step.name
+            if Thai.enabled() then
+                kit.canvas(nil, 23, function(p)
+                    Thai.draw(p, 0, 2, label, { size = 13, color = theme.text }, p:size())
+                end)
+            else
+                kit.text(label, { color = theme.text })
+            end
+        end
     end)
 end
 
@@ -430,7 +450,7 @@ local function event_rows(theme, from, to)
             if i < to then p:line(5, y + 13, 5, y + 13 + EVENT_H, { thickness = 1, color = faded(theme.muted, 60) }) end
             p:circle(5, y + 12, 3.5, { color = i == 1 and theme.accent or theme.muted })
             p:text(18, y + 4, os.date("%H:%M", e.at), { size = 13, color = theme.muted })
-            p:text(64, y + 3, D.fit(p, capital(e.text), w - 68, { size = 13 }), { size = 13, color = i == 1 and theme.text or theme.text2 })
+            Thai.draw(p, 64, y + 3, capital(e.text), { size = 13, color = i == 1 and theme.text or theme.text2 }, w - 68)
         end
     end)
 end

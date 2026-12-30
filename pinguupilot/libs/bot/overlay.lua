@@ -1,3 +1,4 @@
+local Thai = require("thai")
 local Bot = require("bot.init")
 local Store = require("bot.store")
 local King = require("bot.king")
@@ -201,9 +202,8 @@ local function draw_head(p, theme, now)
     p:rect(0, 0, 3, h, { color = color, rounding = 2 })
     p:rect(10, 7, 38, 38, { color = { 0, 0, 0, 110 }, rounding = 8, border = faded(color, 150), border_width = 1 })
     Pictures.draw(p, 13, 10, 32, now.picture, now.icon, color)
-    local title = { size = 15, font = "semibold" }
-    p:text(58, 7, fit(p, now.title, w - 66, title), { size = 15, font = "semibold", color = theme.text })
-    p:text(58, 28, fit(p, now.sub, w - 66, { size = 12 }), { size = 12, color = theme.text2 })
+    Thai.draw(p, 58, 7, now.title, { size = 15, font = "semibold", color = theme.text }, w - 66)
+    Thai.draw(p, 58, 28, now.sub, { size = 12, color = theme.text2 }, w - 66)
 end
 
 local function draw_map(p, theme, m, explored)
@@ -215,7 +215,7 @@ local function draw_map(p, theme, m, explored)
     local tw = p:measure(time, { size = 12, font = "mono" })
     p:text(0, 2, fit(p, tostring(m.name), w - tw - 14, { size = 13, font = "semibold" }), { size = 13, font = "semibold", color = theme.text })
     p:text(w, 3, time, { size = 12, font = "mono", color = late and theme.warning or theme.text2, align = "right" })
-    p:text(0, 23, "Explored", { size = 11, color = theme.muted })
+    Thai.draw(p, 0, 23, "Explored", { size = 11, color = theme.muted }, 54)
     p:text(w, 23, math.floor(explored * 100) .. "%", { size = 11, font = "mono", color = theme.muted, align = "right" })
     p:bar(58, 27, w - 98, 6, math.max(0, math.min(1, explored)), { gradient = { theme.accent, theme.accent2 }, track = faded(theme.muted, 50), rounding = 3 })
 end
@@ -232,8 +232,9 @@ local function draw_goals(p, theme, list)
         end
         local detail = g.detail or ""
         local dw = detail ~= "" and p:measure(detail, { size = 11 }) + 10 or 0
-        p:text(24, y + 1, fit(p, g.text, w - 24 - dw, { size = 12 }), { size = 12, color = g.ok and theme.muted or theme.text })
-        if dw > 0 then p:text(w, y + 2, detail, { size = 11, color = theme.muted, align = "right" }) end
+        if Thai.has(detail) then dw = math.max(dw, 76) end
+        Thai.draw(p, 24, y + 1, g.text, { size = 12, color = g.ok and theme.muted or theme.text }, w - 24 - dw)
+        if dw > 0 then Thai.draw(p, w, y + 2, detail, { size = 11, color = theme.muted, align = "right" }, dw - 6) end
     end
 end
 
@@ -253,13 +254,13 @@ local function draw_story(p, theme, b, lines)
     p:rect(0, 0, w, h, { color = faded(color, 22), rounding = 8 })
     p:rect(0, 0, 3, h, { color = color, rounding = 2 })
     p:rect(10, 6, lw, 17, { color = faded(color, 70), rounding = 5 })
-    p:text(17, 8, label, { size = 10, font = "bold", color = theme.text })
-    p:text(w - 8, 8, "Step " .. b.count, { size = 11, color = theme.muted, align = "right" })
+    Thai.draw(p, 17, 8, label, { size = 10, font = "bold", color = theme.text }, lw - 14)
+    Thai.draw(p, w - 8, 8, "Step " .. b.count, { size = 11, color = theme.muted, align = "right" }, w - lw - 32)
     p:text(10, 27, fit(p, b.name, w - 18, { size = 14, font = "semibold" }), { size = 14, font = "semibold", color = theme.text })
     for i, line in ipairs(lines) do
         local y = 31 + i * 18
         p:icon(10, y + 1, W.icon(line[1]) or "check", { size = 12, color = color })
-        p:text(28, y, fit(p, line[2], w - 36, { size = 12 }), { size = 12, color = theme.text2 })
+        Thai.draw(p, 28, y, line[2], { size = 12, color = theme.text2 }, w - 36)
     end
 end
 
@@ -270,7 +271,7 @@ local function draw_numbers(p, theme, cells)
         local x = (i - 1) * (each + 6)
         p:rect(x, 0, each, h, { color = { 0, 0, 0, 60 }, rounding = 8 })
         p:text(x + each / 2, 5, fit(p, c[2], each - 6, { size = 14, font = "bold" }), { size = 14, font = "bold", color = c[3] or theme.text, align = "center" })
-        p:text(x + each / 2, 24, c[1], { size = 10, color = theme.muted, align = "center" })
+        Thai.draw(p, x + each / 2, 24, c[1], { size = 10, color = theme.muted, align = "center" }, each - 6)
     end
 end
 
@@ -303,7 +304,7 @@ local function draw_notice(p, theme, text)
     local w, h = p:size()
     p:rect(0, 0, w, h, { color = faded(theme.warning, 35), rounding = 6 })
     p:icon(8, 5, warn_icon(), { size = 13, color = theme.warning })
-    p:text(28, 4, fit(p, text, w - 34, { size = 12 }), { size = 12, color = theme.warning })
+    Thai.draw(p, 28, 4, text, { size = 12, color = theme.warning }, w - 34)
 end
 
 local function session_cells(theme, clock)
@@ -326,8 +327,8 @@ end
 
 local function caption(theme, left, right)
     panel:canvas(16, function(p)
-        p:text(0, 1, left, { size = 11, font = "semibold", color = theme.muted })
-        if right then p:text(p:size(), 1, right, { size = 11, font = "mono", color = theme.muted, align = "right" }) end
+        Thai.draw(p, 0, 1, left, { size = 11, font = "semibold", color = theme.muted }, right and p:size() * 0.45 or p:size())
+        if right then Thai.draw(p, p:size(), 1, right, { size = 11, font = "mono", color = theme.muted, align = "right" }, p:size() * 0.53) end
     end)
 end
 
@@ -445,7 +446,9 @@ function O.render(theme)
     if not cfg.enabled or O.covered() then return end
     local clock = core.get_update_time()
     if not Bot.running and not (Bot.stopped_at and clock - Bot.stopped_at < STOPPED_MS) then return end
-    panel = panel or core.hud.panel({ id = "copilot_bot", title = "Map Bot", x = 24, y = 120, width = WIDTH })
+    panel = panel or core.hud.panel({ id = "copilot_bot", title = "Pinguu-Pilot", x = 24, y = 120, width = WIDTH })
+    -- The host title is native-only. The translatable caption stays on the same saved panel.
+    caption(theme, "Map Bot")
     local now = steady(clock)
     panel:canvas(52, function(p) draw_head(p, theme, now) end)
     if not Bot.running then

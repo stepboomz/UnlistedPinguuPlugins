@@ -1,5 +1,6 @@
 local W = require("bot.widgets")
 local Parts = require("bot.parts")
+local Thai = require("thai")
 
 local F = {}
 
@@ -94,7 +95,7 @@ local function draw_flask(p, theme, kind, s)
     p:rect(0, 0, pw + 12, h, { color = { 0, 0, 0, 60 }, rounding = 8, border = faded(theme.muted, 50), border_width = 1 })
     local x = pw + 28
     if not f then
-        p:text(x, h * 0.5 - 8, "No " .. kind .. " flask equipped", { size = 13, color = theme.muted })
+        Thai.draw(p, x, h * 0.5 - 8, "No " .. kind .. " flask equipped", { size = 13, color = theme.muted }, width - x)
         return
     end
     local charges, max = f.live.charges or 0, f.live.max_charges or 0
@@ -106,7 +107,7 @@ local function draw_flask(p, theme, kind, s)
     p:text(x, 2, title_of(f.item), { size = 15, font = "semibold", color = RARITY[f.item.rarity or "normal"] or RARITY.normal })
     local uses = per_use > 0 and math.floor(charges / per_use) or 0
     local text = f.live.active and "Working" or uses > 0 and (uses .. (uses == 1 and " use left" or " uses left")) or "Empty"
-    p:text(x, 24, text, { size = 12, color = f.live.active and theme.success or uses > 0 and theme.text2 or theme.warning })
+    Thai.draw(p, x, Thai.enabled() and 21 or 24, text, { size = 12, color = f.live.active and theme.success or uses > 0 and theme.text2 or theme.warning }, width - x - 82)
 
     local bw = width - x
     p:text(x + bw, 24, charges .. " / " .. max, { size = 12, font = "mono", color = theme.muted, align = "right" })
@@ -123,7 +124,7 @@ local function draw_flask(p, theme, kind, s)
     local pool = data.vitals and (es and data.vitals.energy_shield or data.vitals[kind])
     local now = pool_percent(pool)
     local label = es and "Energy shield" or kind == "life" and "Life" or "Mana"
-    p:text(x, 60, label, { size = 12, color = theme.text2 })
+    Thai.draw(p, x, Thai.enabled() and 57 or 60, label, { size = 12, color = theme.text2 }, bw - 46)
     p:text(x + bw, 60, now and string.format("%d%%", math.floor(now * 100 + 0.5)) or "-", { size = 12, font = "mono", color = theme.muted, align = "right" })
     p:rect(x, 79, bw, 10, { color = faded(theme.muted, 45), rounding = 5 })
     if now and now > 0 then p:rect(x, 79, math.max(10, bw * now), 10, { color = es and theme.info or k.color, rounding = 5 }) end
@@ -202,7 +203,7 @@ local function charm_card(theme)
                 if path then p:image(4, 4, path, { width = h - 8, height = h - 8 }) end
                 p:text(h + 12, 3, title_of(item), { size = 13, font = "semibold", color = RARITY[item.rarity or "normal"] or RARITY.normal })
                 local full = c.max_charges and c.max_charges > 0 and c.charges / c.max_charges or 0
-                p:text(h + 12, 23, c.active and "Working" or c.charges .. " / " .. c.max_charges, { size = 12, color = c.active and theme.success or theme.muted })
+                Thai.draw(p, h + 12, c.active and Thai.enabled() and 21 or 23, c.active and "Working" or c.charges .. " / " .. c.max_charges, { size = 12, color = c.active and theme.success or theme.muted }, 64)
                 p:rect(h + 80, 29, math.max(0, w - h - 80), 5, { color = faded(theme.muted, 45), rounding = 2 })
                 if full > 0 then p:rect(h + 80, 29, math.max(0, w - h - 80) * math.min(1, full), 5, { color = theme.accent, rounding = 2 }) end
             end)

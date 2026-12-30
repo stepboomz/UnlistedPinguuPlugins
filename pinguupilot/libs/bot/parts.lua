@@ -39,11 +39,11 @@ local function draw_tile(theme, tile, height)
             right = w - 54
         end
         local font = { size = 13, font = "semibold" }
-        local lines = tile.text and D.wrap(p, tile.text, right - x, h >= 64 and 2 or 1, { size = 11 }) or {}
+        local lines = Thai.has(tile.text) and {tile.text} or tile.text and D.wrap(p, tile.text, right - x, h >= 64 and 2 or 1, { size = 11 }) or {}
         local top = (h - 18 - #lines * 14) / 2
         Thai.draw(p, x, top, tile.title, { size = 13, font = "semibold", color = tile.on == false and theme.text2 or theme.text }, right - x)
         for i, line in ipairs(lines) do
-            p:text(x, top + 4 + i * 14, line, { size = 11, color = tile.text_color or theme.muted })
+            Thai.draw(p,x,top + 4 + i * 14,line,{size=11,color=tile.text_color or theme.muted},right-x)
         end
     end)
     return clicked, toggled
@@ -198,6 +198,10 @@ function Parts.intro(picture, icon, text)
     kit.canvas(nil, 56, function(p)
         local w, h = p:size()
         Pictures.draw(p, 0, 4, 48, picture, icon, theme.accent)
+        if Thai.has(text) then
+            Thai.draw(p,62,19,text,{size=13,color=theme.text2},w-62)
+            return
+        end
         local lines = D.wrap(p, text, w - 62, 3, { size = 12 })
         local top = (h - #lines * 16) / 2
         for i, line in ipairs(lines) do p:text(62, top + (i - 1) * 16, line, { size = 12, color = theme.text2 }) end

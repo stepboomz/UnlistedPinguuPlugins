@@ -1,3 +1,4 @@
+local Thai = require("thai")
 local H = require("bot.hideouts")
 
 local V = {}
@@ -55,7 +56,7 @@ local function draw_steps(p, theme, phase)
         if i < phase then p:icon(x, 4, "check", { size = 12, color = color, align = "center" }) end
         if i == phase then p:circle(x, 10, 3.5, { color = color }) end
         if i == 3 and total > 0 and phase >= 3 then name = name .. " " .. done .. "/" .. total end
-        p:text(x, 22, name, { size = 11, font = i == phase and "semibold" or "regular", color = i == phase and theme.text or theme.muted, align = "center" })
+        Thai.draw(p, x, 22, name, { size = 11, font = i == phase and "semibold" or "regular", color = i == phase and theme.text or theme.muted, align = "center" }, cell - 4)
     end
 end
 
@@ -118,7 +119,7 @@ local function draw_map(p, theme, phase, flip)
     end
     p:rect(0, 0, w, h, { color = { 0, 0, 0, 70 }, rounding = 8 })
     if #layout.spots == 0 then
-        p:text(w / 2, h / 2 - 7, "The route shows up with the next map", { size = 11, color = theme.muted, align = "center" })
+        Thai.draw(p, w / 2, h / 2 - 7, "The route shows up with the next map", { size = 11, color = theme.muted, align = "center" }, w - 8)
         return
     end
     for _, l in ipairs(layout.links) do
@@ -175,6 +176,20 @@ function V.next_text(phase)
     return "-"
 end
 
+local function route_value(panel, theme, label, value)
+    if not Thai.enabled() then return panel:value(label, value) end
+    panel:canvas(20, function(p)
+        local w = p:size()
+        Thai.draw(p, 0, 2, label, { size = 12, color = theme.muted }, w * 0.35)
+        local opts = { size = 12, color = theme.text, align = "right" }
+        if label == "Reward" then
+            p:text(w, 2, fit(p, value, w * 0.60, opts), opts)
+        else
+            Thai.draw(p, w, 2, value, opts, w * 0.60)
+        end
+    end)
+end
+
 function V.draw(panel, theme, bot, mc)
     local ph = bot.by_id.playerhideout
     local chest, inside = ph.chest_state(), ph.inside()
@@ -182,11 +197,11 @@ function V.draw(panel, theme, bot, mc)
     local headline = V.headline(phase, bot.phase == "map", inside, chest)
     panel:canvas(18, function(p)
         local w = p:size()
-        p:text(0, 1, fit(p, headline, w, { size = 12, font = "semibold" }), { size = 12, font = "semibold", color = theme.text })
+        Thai.draw(p, 0, 1, headline, { size = 12, font = "semibold", color = theme.text }, w)
     end)
     panel:canvas(38, function(p) draw_steps(p, theme, phase) end)
-    panel:value("Reward", reward_text())
-    panel:value("Next", V.next_text(phase))
+    route_value(panel, theme, "Reward", reward_text())
+    route_value(panel, theme, "Next", V.next_text(phase))
     panel:canvas(MAP_HEIGHT, function(p) draw_map(p, theme, phase, mc.hideout_flip == true) end)
 end
 
