@@ -1,3 +1,4 @@
+local Thai = require("thai")
 local Nav = require("nav")
 local Bot = require("bot.init")
 local Store = require("bot.store")
@@ -20,7 +21,7 @@ local FILES = {
     story = "bot.pages.story", tree = "bot.pages.tree",
     controls = "bot.pages.controls", general = "bot.pages.general", profiles = "profilespage",
 }
-local GROUP_H, PAGE_H, GROUP_GAP = 40, 32, 6
+local GROUP_H, PAGE_H, GROUP_GAP = 38, 30, 4
 local BUTTON_H, HEAD_H = 64, 52
 
 local shown = nil
@@ -43,8 +44,8 @@ local function run_button(theme)
         end
         local ink = on and theme.text or { 10, 14, 24, 255 }
         p:icon(18, h / 2 - 11, W.icon(on and "square" or "play") or "play", { size = 22, color = on and theme.success or ink })
-        p:text(52, 13, on and "Stop the bot" or "Start the bot", { size = 15, font = "semibold", color = ink })
-        p:text(52, 35, on and "It is running" or "Key: " .. W.key_name(Store.cfg().hotkey), { size = 12, color = on and theme.text2 or faded(ink, 190) })
+        Thai.draw(p, 52, 13, on and "Stop the bot" or "Start the bot", { size = 15, font = "semibold", color = ink }, w - 60)
+        Thai.draw(p, 52, 33, on and "It is running" or "Key: " .. W.key_name(Store.cfg().hotkey), { size = 12, color = on and theme.text2 or faded(ink, 190) }, w - 60)
     end)
     if clicked then Bot.toggle() end
     if Bot.running and kit.button(Bot.stop_after_map and "Stops after this map" or "Stop after this map", { kind = Bot.stop_after_map and "primary" or "ghost", icon = W.icon("clock") }) then
@@ -71,7 +72,7 @@ local function menu(theme)
             local over, clicked = p:hit(0, y, w, GROUP_H)
             p:rect(0, y, w, GROUP_H, { color = open and faded(theme.muted, 34) or over and faded(theme.muted, 26) or { 0, 0, 0, 0 }, rounding = 10 })
             p:icon(14, y + 11, W.icon(g.icon) or "map", { size = 18, color = open and theme.accent or theme.text2 })
-            p:text(44, y + 10, g.title, { size = 14, font = "semibold", color = (open or over) and theme.text or theme.text2 })
+            Thai.draw(p, 44, y + 10, g.title, { size = 14, font = "semibold", color = (open or over) and theme.text or theme.text2 }, w - 74)
             p:icon(w - 26, y + 13, open and "chevron-down" or "chevron-right", { size = 14, color = theme.muted })
             if clicked and not open then target = g.pages[1].id end
             y += GROUP_H + GROUP_GAP
@@ -84,7 +85,7 @@ local function menu(theme)
                         p:rect(32, y, w - 32, PAGE_H - 2, { color = here and faded(theme.accent, 36) or faded(theme.muted, 26), rounding = 8 })
                     end
                     if here then p:rect(20, y + 5, 4, PAGE_H - 12, { color = theme.accent, rounding = 2 }) end
-                    p:text(44, y + 7, page.title, { size = 13, font = here and "semibold" or "regular", color = here and theme.text or on and theme.text or theme.text2 })
+                    Thai.draw(p, 44, y + 7, page.title, { size = 13, font = here and "semibold" or "regular", color = here and theme.text or on and theme.text or theme.text2 }, w - 60)
                     if hit then target = page.id end
                     y += PAGE_H
                 end
@@ -104,8 +105,8 @@ local function head(theme, page)
         local w, h = p:size()
         p:rect(0, 4, 42, 42, { color = faded(theme.accent, 34), rounding = 11, border = faded(theme.accent, 90), border_width = 1 })
         p:icon(10, 14, W.icon(page.icon) or "map", { size = 22, color = theme.accent })
-        p:text(56, 3, page.title, { size = 21, font = "bold", color = theme.text })
-        p:text(56, 29, D.fit(p, page.text, w - 60, { size = 12.5 }), { size = 12.5, color = theme.muted })
+        Thai.draw(p, 56, 3, page.title, { size = 21, font = "bold", color = theme.text }, w - 60)
+        Thai.draw(p, 56, 27, page.text, { size = 12.5, color = theme.muted }, w - 60)
     end)
 end
 
@@ -125,6 +126,7 @@ function S.draw(ctx)
             run_button(theme)
             kit.space(6)
             menu(theme)
+            Thai.selector()
             return
         end
         if #Bot.errors > 0 then kit.callout("error", table.concat(Bot.errors, "\n"), { title = "Parts of the bot that failed to load" }) end

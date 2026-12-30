@@ -1,5 +1,5 @@
 local ui = core.ui
-local kit = core.ui.kit
+local kit = require("kit")
 local Poe = require("poe")
 local BuffBook = require("buffbook")
 local Travel = require("travel")

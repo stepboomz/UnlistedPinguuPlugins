@@ -1,6 +1,7 @@
 local K = {}
 
 local real = core.ui.kit
+local Thai = require("thai")
 local MAX_WORDS = 20
 local LABEL_WIDTH = 280
 local NOTHING = function() end
@@ -159,7 +160,7 @@ setmetatable(K, {
         local fake = dry[name] or NOTHING
         local f = function(...)
             if run then return fake(...) end
-            return real[name](...)
+            return (Thai[name] or real[name])(...)
         end
         K[name] = f
         return f
@@ -170,7 +171,7 @@ function K.field(label, body, opts)
     if run then return dry.field(label, body, opts) end
     opts = opts or {}
     opts.label_width = opts.label_width or LABEL_WIDTH
-    return real.field(label, body, opts)
+    return Thai.field(label, body, opts)
 end
 
 function K.running()

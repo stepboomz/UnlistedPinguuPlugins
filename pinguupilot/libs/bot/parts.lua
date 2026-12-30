@@ -1,3 +1,4 @@
+local Thai = require("thai")
 local D = require("draw")
 local W = require("bot.widgets")
 local Store = require("bot.store")
@@ -40,7 +41,7 @@ local function draw_tile(theme, tile, height)
         local font = { size = 13, font = "semibold" }
         local lines = tile.text and D.wrap(p, tile.text, right - x, h >= 64 and 2 or 1, { size = 11 }) or {}
         local top = (h - 18 - #lines * 14) / 2
-        p:text(x, top, D.fit(p, tile.title, right - x, font), { size = 13, font = "semibold", color = tile.on == false and theme.text2 or theme.text })
+        Thai.draw(p, x, top, tile.title, { size = 13, font = "semibold", color = tile.on == false and theme.text2 or theme.text }, right - x)
         for i, line in ipairs(lines) do
             p:text(x, top + 4 + i * 14, line, { size = 11, color = tile.text_color or theme.muted })
         end
@@ -83,8 +84,8 @@ function Parts.link(title, text, page, part, opts)
         local color = opts.color or theme.accent
         p:rect(0, 0, w, h, { color = over and faded(theme.muted, 30) or { 0, 0, 0, 40 }, rounding = 10, border = faded(opts.color or theme.muted, opts.color and 120 or 40), border_width = 1 })
         p:icon(13, h / 2 - 9, W.icon(opts.icon or Nav.BY_ID[page].icon) or "map", { size = 18, color = color })
-        p:text(43, text and 6 or 13, D.fit(p, title, w - 76, { size = 13, font = "semibold" }), { size = 13, font = "semibold", color = theme.text })
-        if text then p:text(43, 24, D.fit(p, text, w - 76, { size = 11 }), { size = 11, color = theme.muted }) end
+        Thai.draw(p, 43, text and 6 or 13, title, { size = 13, font = "semibold", color = theme.text }, w - 76)
+        if text then Thai.draw(p, 43, 24, text, { size = 11, color = theme.muted }, w - 76) end
         p:icon(w - 26, h / 2 - 7, "chevron-right", { size = 14, color = over and theme.text or theme.muted })
     end)
     if clicked then Nav.open(page, part) end
@@ -119,7 +120,7 @@ local function draw_switch(theme, item, on)
             p:icon(x, h / 2 - 8, icon, { size = 16, color = on and theme.accent or theme.muted })
             x = 36
         end
-        p:text(x, h / 2 - 9, D.fit(p, item.label, w - x - 52, { size = 13 }), { size = 13, color = on and theme.text or theme.text2 })
+        Thai.draw(p, x, h / 2 - 9, item.label, { size = 13, color = on and theme.text or theme.text2 }, w - x - 52)
         D.switch(p, w - 44, h / 2 - 9, on, theme)
     end)
     if clicked and item.detail then kit.tooltip(item.detail) end
@@ -167,7 +168,7 @@ function Parts.matrix(id, columns, rows)
             if i == 1 then
                 kit.canvas(nil, 32, function(p)
                     local w, h = p:size()
-                    p:text(0, h / 2 - 9, D.fit(p, r.label, w, { size = 13 }), { size = 13, color = theme.text })
+                    Thai.draw(p, 0, h / 2 - 9, r.label, { size = 13, color = theme.text }, w)
                 end)
                 return
             end
