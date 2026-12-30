@@ -1090,6 +1090,8 @@ local function reset_node_state()
     st.pins = nil
     st.activated_at = nil
     st.tablet_plan = nil
+    st.tablet_main = nil
+    st.tablet_tower = nil
     st.usable = nil
     st.tablet_stash_done = nil
     st.tablet_needed = nil
@@ -1323,7 +1325,7 @@ end
 
 local function prepare_tablets(ctx, mc)
     local slots = tablet_slots_cfg(mc)
-    st.tablet_plan, st.tablet_needed = {}, {}
+    st.tablet_plan, st.tablet_main, st.tablet_tower, st.tablet_needed = {}, {}, {}, {}
     st.tablets_in, st.tablets_since, st.tablets_started, st.tablet_why = nil, nil, nil, nil
     if st.node.player_hideout or not any_tablet_slot(slots) or core.endgame.is_tablet_unlocked() ~= true or st.node.simulacrum or st.node.tablet_slots == 0 then return nil end
     st.usable = st.usable or usable_slots(st.node, waystone_row(ctx))
@@ -1354,10 +1356,23 @@ local function prepare_tablets(ctx, mc)
             ctx.log_once("tablet unrolled " .. tostring(c.action.name), "Bot: no " .. tostring(c.action.name) .. " left, using the tablet for slot " .. tostring(slot.number) .. " as it is")
         end
     end
+    local plan_src = {}
+    for _, c in pairs(choices) do
+        if c.candidate and c.candidate.row then plan_src[c.candidate.row] = c.candidate.source end
+    end
     local plan = W.tablet_placement(slots, choices, st.usable)
-    for col, row in pairs(plan) do st.tablet_plan[col] = row.item_id end
+    for col, row in pairs(plan) do
+        st.tablet_plan[col] = row.item_id
+        if row.item_id ~= nil then
+            if plan_src[row] == W.SOURCE_TOWER then
+                st.tablet_tower[row.item_id] = true
+            elseif plan_src[row] == W.SOURCE_MAIN then
+                st.tablet_main[row.item_id] = true
+            end
+        end
+    end
     for index, c in pairs(choices) do
-        if slots[index].optional == false and c.candidate.row.item_id ~= nil then st.tablet_needed[c.candidate.row.item_id] = true end
+        if slots[index].optional == false and c.candidate.source == W.SOURCE_MAIN and c.candidate.row.item_id ~= nil then st.tablet_needed[c.candidate.row.item_id] = true end
     end
     return nil
 end
@@ -1417,10 +1432,15 @@ end
 
 function M.put_tablets(ctx, s, usable)
     if s.tablets_in then return nil end
-    local wanted = {}
-    for i = 1, 4 do
-        local id = (s.tablet_plan or {})[i]
-        if id ~= nil then wanted[id] = true end
+    local wanted = s.tablet_main
+    local keep_tower = s.tablet_tower
+    if not wanted then
+        wanted = {}
+        for i = 1, 4 do
+            local id = (s.tablet_plan or {})[i]
+            if id ~= nil then wanted[id] = true end
+        end
+        keep_tower = wanted
     end
     local left = {}
     for _, row in ipairs(Items.main()) do
@@ -1441,7 +1461,7 @@ function M.put_tablets(ctx, s, usable)
     local tower = core.inventory.get_items(tower_inv()) or {}
     if not s.tablets_started then
         for _, row in ipairs(tower) do
-            if not wanted[row.item_id] then
+            if not (keep_tower and keep_tower[row.item_id]) then
                 if ctx.act.every("device_tablet_return", TABLET_SEND_MS, ctx.now) then
                     local r, why = core.inventory.transfer("map_device", row, "main")
                     if r then
