@@ -1473,12 +1473,13 @@ function Move.to(ctx, cell, key, opts)
         return "moving"
     end
     local ev = ctx.cfg and ctx.cfg.evade
-    local sprinting = ev ~= nil and sprint_step(ctx, pos, target, cell, ev)
-    if ev and not sprinting and wants_blink(ctx, ev) and not (ctx.pilot and ctx.pilot.casting and ctx.pilot.casting()) and blink_along(ctx, pos) then
+    if opts.no_sprint and sprint.on then Move.sprint_stop("no sprint") end
+    local sprinting = ev ~= nil and not opts.no_sprint and sprint_step(ctx, pos, target, cell, ev)
+    if ev and not opts.no_roll and not sprinting and wants_blink(ctx, ev) and not (ctx.pilot and ctx.pilot.casting and ctx.pilot.casting()) and blink_along(ctx, pos) then
         Move.status = "blinking"
         return "moving"
     end
-    if ev and not sprinting and ev.roll_travel and dist(pos, target) > 12 and dist(pos, cell) > 15 and not (ctx.pilot and ctx.pilot.casting and ctx.pilot.casting()) then
+    if ev and not opts.no_roll and not sprinting and ev.roll_travel and dist(pos, target) > 12 and dist(pos, cell) > 30 and not (ctx.pilot and ctx.pilot.casting and ctx.pilot.casting()) then
         local okD, dr = pcall(core.movement.get_dodge_roll)
         if okD and type(dr) == "table" and dr.ready and clear_line(pos, target) and Move.roll(ctx, target, 350, true) then
             Move.status = "dodge rolling"
@@ -1502,7 +1503,7 @@ function Move.to(ctx, cell, key, opts)
             Move.reset()
             return "fail", "stuck (rolling did not help)"
         end
-        if rolls.n < 2 and (blink_along(ctx, pos, true) or Move.roll(ctx, target)) then
+        if rolls.n < 2 and not (opts.no_roll and to_goal < 30) and (blink_along(ctx, pos, true) or Move.roll(ctx, target)) then
             rolls.n = rolls.n + 1
             rolls.pos = { x = pos.x, y = pos.y }
             Move.status = "dodge rolling through"

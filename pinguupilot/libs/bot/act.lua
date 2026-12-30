@@ -260,18 +260,31 @@ function Act.interact(ctx, entity, key, opts)
 end
 
 local PICK_RANGE = 14
+local PICK_NEAR = 6
 local PICK_FROM_EDGE = 30
 
-function Act.pickup(ctx, entity, key)
+local function is_rolling(now)
+    local ok, dr = pcall(core.movement.get_dodge_roll)
+    if ok and type(dr) == "table" then
+        return dr.active == true or now - (Move.roll_at or -math.huge) < 150
+    end
+    return now - (Move.roll_at or -math.huge) < 400
+end
+
+function Act.pickup(ctx, entity, key, opts)
     local p = Act.position(entity)
     if not p then return "fail", "gone" end
     local d = Move.dist(ctx.pos, p)
-    if d > PICK_RANGE then
-        local st, why = Move.to(ctx, p, key, { near = 10 })
+    local range = (opts and opts.range) or PICK_RANGE
+    local near = (opts and opts.near) or PICK_NEAR
+    if d > range then
+        local st, why = Move.to(ctx, p, key, { near = near, no_roll = true, no_sprint = true })
         if st == "fail" then return "fail", why end
         if st ~= "arrived" then return "moving" end
         if d > PICK_FROM_EDGE then return "fail", string.format("no_way, the way ends %.0f cells before it", d) end
     end
+    if Move.sprint_stop then Move.sprint_stop("picking up") end
+    if is_rolling(ctx.now) then return "waiting" end
     if Act.every("pickup:" .. key, 450, ctx.now) then
         local ok = Act.send_interact(entity)
         if not ok and Move.mouse_fallback then core.input.pick_up(entity) end

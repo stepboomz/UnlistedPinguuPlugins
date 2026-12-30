@@ -434,7 +434,8 @@ local function run_item(task, ctx)
     end
     if task.data and task.data.item and not fits(task.data.item) then return "fail", "does not fit" end
     task.state.tries = task.state.tries or 0
-    local res, why = ctx.act.pickup(ctx, e, task.key)
+    local pick_opts = task.state.tries >= 4 and { near = 2, range = 6 } or nil
+    local res, why = ctx.act.pickup(ctx, e, task.key, pick_opts)
     if res == "sent" then
         local row = e:get_item()
         st.pending = st.pending or {}
