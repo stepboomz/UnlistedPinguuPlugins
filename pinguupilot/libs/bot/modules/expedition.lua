@@ -2449,8 +2449,33 @@ function Helper.start(task, ctx, exc, det_pos)
     return "running", "Waiting for Expedition Helper"
 end
 
+Helper.QUIET_MS = 10000
+Helper.ANSWER_MS = 20000
+
+-- Helper may finish its plan with explosives left over (18 of 20) and has no signal
+-- for it. Press F5 once more so it can use the rest; when that adds nothing, its plan
+-- is complete. Less than half of the chain is a failed placement, not a plan.
+function Helper.partial(ctx, h, exc, det)
+    local count = #exc.deployed
+    if count == 0 or not exc.left or exc.left <= 0 or count + exc.left ~= h.max or count * 2 < h.max then return false end
+    local plugin, p = Helper.plugin(), pos_of(det)
+    if not plugin or plugin.actor_lease or not p or dist(ctx.pos, p) > 18 then return false end
+    h.asked = h.asked or {}
+    local asked = h.asked[count]
+    if asked then return ctx.now - math.max(asked, h.changed) >= Helper.ANSWER_MS end
+    local quiet = ctx.now - h.changed
+    if quiet < Helper.QUIET_MS or quiet + Helper.ANSWER_MS >= 58000 then return false end
+    local input = core.input.get_state()
+    if not input.game_focused or input.paused or input.game_paused or input.ui_open or input.ui_waits then return false end
+    if core.input.is_key_down(Helper.key) or not core.input.hold_key(Helper.key) then return false end
+    Helper.release_at = ctx.now + 160
+    h.asked[count] = ctx.now
+    core.log("Bot: Expedition Helper stopped at " .. count .. "/" .. h.max .. ", F5 sent again for the rest")
+    return false
+end
+
 -- Hold the normal task scheduler while Helper owns movement, rolls and placement.
--- Never infer completion from elapsed time, a missing detonator or a partial plan.
+-- Never infer completion from elapsed time alone or a missing detonator.
 function M.helper_tick(ctx)
     local h = st.helper
     if not h then return end
@@ -2464,10 +2489,12 @@ function M.helper_tick(ctx)
         st.refresh_at = -math.huge
         return
     end
-    if same and exc.max == h.max and #exc.deployed > h.count then
+    if same and exc.max == h.max and #exc.deployed ~= h.count then
         if h.count == 0 then core.log("Bot: Expedition Helper first placement confirmed") end
         h.count, h.changed = #exc.deployed, ctx.now
     end
+    local ready = same and targetable(det) and exc.max == h.max
+    local partial = ready and Helper.partial(ctx, h, exc, det)
     if ctx.now - h.changed >= 60000 then
         st.helper = nil
         ctx.bot.stop("Expedition Helper: no progress for 60s, check F5 and placement")
@@ -2476,7 +2503,7 @@ function M.helper_tick(ctx)
     if h.count == 0 and ctx.now - h.changed >= 15000 then
         return "Expedition Helper: no explosives yet, check F5 and Helper status"
     end
-    if not same or not targetable(det) or exc.max ~= h.max or exc.left ~= 0 or #exc.deployed ~= h.max then
+    if not ready or not partial and (exc.left ~= 0 or #exc.deployed ~= h.max) then
         return "Expedition Helper: waiting for placement " .. h.count .. "/" .. h.max
     end
     local plugin = Helper.plugin()
@@ -3109,7 +3136,7 @@ end
 local fill_note = nil
 local preview_note = nil
 function M.settings(mc, W)
-    W.toggle(mc, "helper_f5", "Expedition Helper (F5)", "Helper places explosives and selects rewards. Pilot detonates a full chain.")
+    W.toggle(mc, "helper_f5", "Expedition Helper (F5)", "Helper places explosives and selects rewards. Pilot detonates when Helper has nothing left to place.")
     local Bot = require("bot.init")
     local kit, Parts = require("kit"), require("bot.parts")
     Parts.switches({

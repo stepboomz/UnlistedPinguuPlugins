@@ -92,4 +92,51 @@ plugin.actor_lease=true
 tick(80000)
 tick(141000)
 assert(stops==3 and sent==2 and not M.helper_waiting(),"bounded wait without taking over Helper")
-return "Helper handoff OK"
+-- Helper ends its plan with explosives left over (the 18/20 Grazed Prairie run)
+local function chain(n,max)
+    exc.max,exc.left,exc.deployed=max,max-n,{}
+    for i=1,n do exc.deployed[i]=pos end
+end
+local function begin(n,max)
+    M.on_area()
+    used,plugin.actor_lease,input.game_focused=false,false,true
+    chain(n,max)
+    sent,fired,stops=0,0,0
+end
+local function span(from,to,stop)
+    for t=from,to,200 do tick(t) if stop and stop() then return t end end
+end
+begin(18,20)
+local at=span(200000,300000,function()return fired>0 end)
+assert(at and at-200000<35000 and sent==1 and stops==0,"detonates the finished plan: "..tostring(at))
+assert(#st.records[1].locs==18)
+-- F5 adds more: keep going, ask again only for the new count
+begin(12,20)
+span(300000,315000)
+assert(sent==1 and fired==0)
+chain(18,20)
+span(315200,330000)
+assert(sent==2 and fired==0)
+chain(20,20)
+span(330200,334000)
+assert(fired>0 and sent==2 and stops==0)
+-- F5 makes Helper take everything back and place it again
+begin(18,20)
+span(400000,411000)
+assert(sent==1)
+chain(0,20) span(411200,418000)
+chain(18,20) span(418200,437000)
+assert(fired==0,"counts from the last change")
+span(437200,442000)
+assert(fired>0 and sent==1 and stops==0)
+-- Helper is walking, the game is in the background, or the chain broke early
+begin(18,20) plugin.actor_lease=true
+span(500000,561000)
+assert(sent==0 and fired==0 and stops==1)
+begin(18,20) input.game_focused=false
+span(600000,661000)
+assert(sent==0 and fired==0 and stops==1)
+begin(3,15)
+span(700000,761000)
+assert(sent==0 and fired==0 and stops==1,"a broken chain is not a finished plan")
+return "Helper handoff OK, 18/20 fired after "..(at-200000)/1000 .." s"
