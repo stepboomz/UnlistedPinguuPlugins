@@ -1247,7 +1247,15 @@ function runner.cast(h, target, location, opts)
         end
         return false
     end
-    local tgt = resolve_target(h, target, location)
+    local lateral = item.id == "dodge_roll" and Bot.running and Bot.phase == "map" and tick.target_row
+        and Bot.cfg().clearing.back_forth == true and (item.target or 1) == 1
+    local tgt
+    if lateral then
+        tgt = require("bot.circle").roll_target(tick.target_row)
+        if not tgt then return false end
+    else
+        tgt = resolve_target(h, target, location)
+    end
     local ctx, why = core.combat.get_context({ unattended = true })
     if key_only[item.id] and (item.key or 1) > 1 then
         ctx, why = nil, "the server ignored direct casts of this skill"
@@ -1292,7 +1300,7 @@ function runner.cast(h, target, location, opts)
     end
     cast.blocked = why
     local k = item.key or 1
-    if s.key_fallback:get() and k > 1 then
+    if not lateral and s.key_fallback:get() and k > 1 then
         local self_cast = tgt == "self" or (tgt == nil and location == nil)
         local row = tick.target_row
         if not self_cast and is_actor(target) and row and target.id ~= row.id then

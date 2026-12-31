@@ -151,6 +151,8 @@
   "How far away does the bot stand?": "ระยะยืนของบอท",
   "Fight from": "โจมตีจากระยะ",
   "Keep moving around the target": "เคลื่อนที่รอบเป้าหมาย",
+  "Move and roll side to side": "เดินและกลิ้งไปมา",
+  "Alternate left and right instead of circling": "สลับซ้ายขวาแทนการวนรอบ",
   "Give up on monsters": "เลิกไล่ศัตรู",
   "Give up after": "เลิกไล่หลังจาก",
   "Damage that does not count": "ไม่นับความเสียหายต่ำกว่า",

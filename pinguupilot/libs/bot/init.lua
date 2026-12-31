@@ -252,6 +252,15 @@ if core.storage.read_export then
     end
 end
 
+if core.storage.read_export then
+    local ok, profile = pcall(core.storage.read_export, "pilot-lateral-profile.txt")
+    local cfg = ok and profile and Store.profile(profile)
+    if cfg and cfg.clearing and cfg.clearing.back_forth == nil then
+        cfg.clearing.back_forth = true
+        Store.touch()
+    end
+end
+
 local STORY_RETRY_MS = 3000
 
 Tasks.on_fail = function(task, note, given_up)

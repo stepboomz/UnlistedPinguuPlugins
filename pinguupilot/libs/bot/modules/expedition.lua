@@ -1896,7 +1896,14 @@ local function clear_around(ctx, task, r)
     if best then return fight(ctx, task, best, "Clearing mobs around expedition remnant") end
     local away = ATTACK.recover(ctx, task, r)
     if away then return "running", away end
-    if dist(ctx.pos, r.pos) <= 25 then return ATTACK.orbit(ctx, task, r.pos, "Circling the expedition remnant") end
+    if dist(ctx.pos, r.pos) <= 25 then
+        if ctx.cfg.clearing.back_forth then
+            local cell = require("bot.circle").cross(ctx.pos,r.pos,r.id,ctx.now,10,false,true)
+            if not cell then return "running", "Waiting near the expedition remnant" end
+            return move(ctx, task, cell, "lateral" .. cell.dir, "Moving side to side near the remnant", 4)
+        end
+        return ATTACK.orbit(ctx, task, r.pos, "Circling the expedition remnant")
+    end
     return move(ctx, task, r.pos, "return", "Returning to expedition remnant", 10)
 end
 
