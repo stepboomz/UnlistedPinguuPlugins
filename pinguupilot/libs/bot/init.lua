@@ -229,6 +229,19 @@ end
 
 for _, name in ipairs(Store.profile_names()) do Bot.migrate(Store.profile(name)) end
 
+-- Import a local opt-in once. A saved switch (including false) always wins.
+if core.storage.read_export then
+    local ok, profile = pcall(core.storage.read_export, "pilot-alchemy-profile.txt")
+    if ok and profile and profile ~= "" then
+        local cfg = Store.profile(profile)
+        local device = cfg and cfg.modules and cfg.modules.device
+        if device and device.alchemy_exalt == nil then
+            device.alchemy_exalt = true
+            Store.touch()
+        end
+    end
+end
+
 local STORY_RETRY_MS = 3000
 
 Tasks.on_fail = function(task, note, given_up)

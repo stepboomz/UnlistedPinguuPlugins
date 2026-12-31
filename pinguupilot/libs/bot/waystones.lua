@@ -1,4 +1,5 @@
 local Items = require("bot.items")
+local Store = require("bot.store")
 
 local W = {}
 
@@ -233,6 +234,11 @@ function W.evaluate(spec, f, global)
     end
     local rank = f.rank
     local target = W.RANK[spec.rarity or "rare"] or 3
+    local alchemy = tier == 15 and target == 3 and Store.module("device").alchemy_exalt == true
+    if alchemy then
+        spec = table.clone(spec)
+        spec.exalt, spec.exalt_max = true, 6
+    end
     local blacklisted = nil
     local black = W.words(spec.blacklist)
     for _, w in ipairs(global or {}) do black[#black + 1] = w end
@@ -313,7 +319,9 @@ function W.evaluate(spec, f, global)
         return met(spec, "Spec met")
     end
     local actions = {}
-    if rank == 1 and target == 2 then
+    if alchemy and (rank == 1 or rank == 2) then
+        if alchemy_reaches(spec, required) then actions[1] = action("alch") end
+    elseif rank == 1 and target == 2 then
         if fits(required, MAGIC_AFFIXES, MAGIC_AFFIXES) then actions[#actions + 1] = action("transmute") end
     elseif rank == 1 and target == 3 then
         if alchemy_reaches(spec, required) then actions[#actions + 1] = action("alch") end
@@ -349,6 +357,9 @@ end
 
 function W.nexus_actions(f)
     if not f.identified then return { action("wisdom") } end
+    if f.tier == 15 and (f.rank == 1 or f.rank == 2) and Store.module("device").alchemy_exalt == true then
+        return { action("alch") }
+    end
     if f.rank == 1 then return { action("alch"), action("transmute") } end
     if f.rank == 2 then
         if f.mods < 2 then return { action("alch"), action("aug"), action("regal") } end
@@ -564,6 +575,12 @@ function W.tablet_next(row, slot, exalt_mode)
     if row.identified == false then return action("wisdom"), "Not identified" end
     local rarity = row.rarity or "normal"
     local mods = tablet_explicit(row)
+    if Store.module("device").alchemy_exalt == true and covers_type({type="Abyss"}, row) then
+        if not league_flag("TabletAlchemyExaltUnlock") then return nil, "Tablet Alchemy and Exalted Orbs are locked" end
+        if rarity == "normal" or rarity == "magic" then return action("alch"), "Alchemy for Abyss Tablet" end
+        if rarity == "rare" and mods < W.TABLET_MAX_RARE_MODS then return action("exalt"), "Exalt Abyss Tablet to 4 mods" end
+        return nil, "Finished"
+    end
     if rarity == "normal" then return action("transmute"), "Normal" end
     if rarity == "magic" then
         if mods < 2 then return action("aug"), "Magic with fewer than 2 mods" end

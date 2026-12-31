@@ -508,6 +508,7 @@ end
 
 local function craft_card(dm)
     kit.card("When a tablet is improved", function()
+        W.toggle(dm, "alchemy_exalt", "Alchemy + Exalted Orb", "T15 Rare (6 mods) / Abyss Tablet (4 mods)")
         pick(dm, "tablet_exalt", "Use Exalted Orbs", { "off", "matching", "potential" }, { "Never", "When it already fits", "When it could still fit" }, "Not for " .. King.NAME)
     end)
 end
