@@ -1584,7 +1584,7 @@ local function exit_map(ctx, reason)
     local fast = ctx.cfg.clearing.objectives_only == true
     local stale = ctx.now - hold.hp_at > (fast and 1500 or 8000) or ctx.now - hold.since > (fast and 6000 or 45000)
     hold.gave_up = hold.gave_up or stale
-    if not urgent and not hold.gave_up and (Bot.pilot.target_id() or enemies_near(CLEAR_BEFORE_PORTAL) > 0) then
+    if not urgent and not Bot.map.boss_departing and not hold.gave_up and (Bot.pilot.target_id() or enemies_near(CLEAR_BEFORE_PORTAL) > 0) then
         local sum = 0
         for _, r in ipairs(require("snapshot").threats({ range = CLEAR_BEFORE_PORTAL, limit = 20 }) or {}) do
             sum = sum + (tonumber(r.health_percent) or 100)
@@ -1734,6 +1734,7 @@ local function map_tick(ctx)
             start_map(ctx.area, ctx.now)
         end
     end
+    ctx.map = Bot.map
     Bot.scan_loot(ctx.now, false)
     update_ignore(ctx.now)
     pcall(Move.update_door_links, ctx)
@@ -1741,6 +1742,10 @@ local function map_tick(ctx)
     if not okD then log_once("decoys", "Bot: dummies not readable: " .. tostring(errD)) end
     if not ctx.dodged and dodge(ctx) then return end
     local abyss = Bot.by_id.abyss
+    if Bot.map.boss_departing and not Bot.map.sub then
+        exit_map(ctx, "map done")
+        return
+    end
     local exiting = abyss and abyss.exiting(ctx)
     ctx.abyss_departure = exiting
     if not exiting and unstuck(ctx) then return end
@@ -1753,11 +1758,29 @@ local function map_tick(ctx)
     local ph = Bot.by_id.playerhideout
     if reason and ph and Bot.enabled(ph) and ph.hold_exit(ctx, reason) then reason = nil end
     Objectives.update(ctx, Bot.map, Store.module("device").strategy)
+    ctx.abyss_first = abyss and not Bot.story_on() and abyss.boss_order(ctx)
     local loot_waiting = false
     local list = Tasks.collect(Bot.modules, ctx, reason == "map done")
     if exiting then
         list = abyss.exit_tasks(ctx, list)
         Tasks.proposals = list
+    end
+    if ctx.abyss_first and (not reason or reason == "map done") then
+        local nearby, ready = abyss.boss_cleanup(ctx, list)
+        if nearby and not ritual_running() then
+            Tasks.proposals = nearby
+            local pickup = Tasks.choose(nearby)
+            if pickup then
+                local _, note = Tasks.run(pickup, ctx)
+                Bot.status = pickup.label .. (note and (": " .. note) or "")
+            elseif ready then
+                Bot.map.boss_departing = true
+                exit_map(ctx, "map done")
+            else
+                Bot.status = "Waiting for boss loot"
+            end
+            return
+        end
     end
     if reason == "map done" and abyss and Bot.allows(abyss) and abyss.hold_exit(ctx) then
         reason = nil
@@ -1776,6 +1799,11 @@ local function map_tick(ctx)
         return
     end
     local task = Tasks.choose(list)
+    if not task and ctx.abyss_first and not reason and abyss.before_boss(ctx) then
+        Bot.map.idle_since = nil
+        Bot.status = "Waiting for Abyss"
+        return
+    end
     if task then Bot.map.idle_since = nil end
     if not task then
         if reason then exit_map(ctx, reason) return end

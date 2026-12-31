@@ -20,7 +20,7 @@ local route=(function()
 end)()
 local function require(name)
     if name=="bot.route" then return route end
-    if name=="bot.move" then return {dist=function(a,b)return math.abs(a.x-b.x) end,to=function()return "fail","no path" end} end
+    if name=="bot.move" then return {stop_moving=function()end,dist=function(a,b)return math.abs(a.x-b.x) end,to=function()return "fail","no path" end} end
     if name=="bot.act" then return {position=pit.get_position} end
     if name=="bot.store" then return {module=function()return {} end} end
     return {log=function()end}
@@ -99,4 +99,48 @@ check(not tick(22000,true) and map.abyss.closed==1 and map.abyss.total==1)
 visible,state,gate=true,1,false
 pit.get_id=function()return 1022 end
 check(tick(23000,true).entity_id==1022 and map.abyss.closed==1 and map.abyss.total==2)
+-- A non-Abyss atlas strategy still waits for pits, even with a cached boss route.
+core.league={get_objectives=function()return {} end}
+mc.explore=true
+ctx.abyss_first=abyss.boss_order(ctx)
+check(ctx.abyss_first)
+local dead=false
+local clear={id="clear",map_boss_done=function()return dead end}
+ctx.bot.by_id.clear=clear
+local hint={module=clear,key="boss_hint:1",kind="goto",cell={x=1400,y=517},score=900}
+local boss={module=clear,key="fight:3",boss=true,kind="fight",cell=hint.cell,score=990}
+local live={module=clear,key="fight:4",boss=true,engaged_boss=true,kind="fight",cell=hint.cell}
+local loot={module={id="loot"},kind="loot",key="loot:1",cell=hint.cell}
+local far={module=loot.module,kind="loot",key="loot:2",cell={x=1650,y=517}}
+local order=abyss.order_tasks(ctx,{hint,boss,live,loot})
+check(#order==2 and order[1]==live and order[2]==loot)
+dead=true
+check(not abyss.boss_cleanup(ctx,{hint,loot}))
+state=4
+tick(25000,false)
+check(abyss.before_boss(ctx))
+tick(30000,false)
+check(not abyss.before_boss(ctx))
+dead=false
+check(not abyss.boss_cleanup(ctx,{hint}))
+check(#abyss.order_tasks(ctx,{boss,hint})==2)
+dead=true
+ctx.bot.by_id.device={hold_exit=function()return true end}
+check(not abyss.boss_cleanup(ctx,{hint}))
+ctx.bot.by_id.device=nil
+local near,ready=abyss.boss_cleanup(ctx,{hint,far,loot})
+check(#near==1 and near[1]==loot and not ready)
+ctx.now=32100
+near,ready=abyss.boss_cleanup(ctx,{hint,far})
+check(#near==0 and ready)
+ctx.now=32200
+abyss.boss_cleanup(ctx,{loot})
+ctx.now=32400
+near,ready=abyss.boss_cleanup(ctx,{})
+check(not ready)
+map.sub="Abyss_Depths3"
+check(not abyss.boss_order(ctx))
+map.sub=nil
+mc.explore=false
+check(not abyss.boss_order(ctx))
 return n

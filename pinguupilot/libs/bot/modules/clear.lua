@@ -725,6 +725,13 @@ function M.boss_down()
     return st.objectives ~= nil and st.objectives.boss_done == true or (st.boss.left or 0) == 0
 end
 
+function M.map_boss_done(ctx)
+    local o = objectives(ctx)
+    if not o or o.boss_open or o.boss_done == false or (st.boss and (st.boss.left or 0) > 0) then return false end
+    if ctx.cfg.clearing.require_completed and not map_complete(ctx) then return false end
+    return o.boss_done == true or o.flag_boss == true or M.boss_down()
+end
+
 local function boss_target(ctx)
     local cur = ctx.tasks.current
     if cur and cur.boss or open_count(st.req.completion, ctx) > 0 then return true end
@@ -941,6 +948,7 @@ function M.propose(ctx, out)
                 if okP and type(p) == "table" and okI and id then
                     local cell = closest_reachable({ x = p.x, y = p.y }, 80)
                     add({ id = id, cell = cell, label = "Kill " .. tostring(b.name or "the boss") .. " (boss bar)", boss = true }, "clear_boss", lane)
+                    out[#out].engaged_boss = true
                     bar_fight = true
                 end
             end

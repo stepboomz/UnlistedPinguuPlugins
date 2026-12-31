@@ -248,6 +248,7 @@ function Tasks.collect(modules, ctx, completed)
     end
     pcall(apply_distance, list, ctx)
     table.sort(list, function(a, b) return a.score > b.score end)
+    if ctx.abyss_first then list = abyss.order_tasks(ctx, list) end
     list = Route.filter(list, ctx, Tasks.current, completed)
     Tasks.proposals = list
     return list

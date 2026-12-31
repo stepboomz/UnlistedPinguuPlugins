@@ -297,7 +297,7 @@ local function propose_pits(ctx, out)
             end
         elseif rest > ctx.now then
             if rest < math.huge and (p.state == STATE_ACTIVE or p.state == STATE_SPAWNING) then
-                if ctx.finishing_map then st.rest_till[id] = math.min(rest, ctx.now + 3000) end
+                if ctx.finishing_map or ctx.abyss_first then st.rest_till[id] = math.min(rest, ctx.now + 3000) end
                 st.rest_pending = true
             end
         else
@@ -305,7 +305,7 @@ local function propose_pits(ctx, out)
             local unread = s == nil and Move.dist(ctx.pos, p) > PIT_UNREAD_RANGE
             if unread or ((s == STATE_ACTIVE or s == STATE_SPAWNING) and not portal_spawned(p)) then
                 -- A failed local navigation probe is not proof that a distant pit is unreachable.
-                if ctx.finishing_map or pit_reachable(ctx, id, p) then
+                if ctx.finishing_map or ctx.abyss_first or pit_reachable(ctx, id, p) then
                     any = true
                     add(out, {
                         key = key, max_fails = 3, kind = "abyss_pit", label = "Abyss pit", entity_id = id, cell = p,
@@ -567,7 +567,19 @@ local function propose_zone(ctx, out, mc, zone)
     add(out, exit_task(ctx))
 end
 
+-- The atlas destination is independent of the league mechanics enabled for this map.
+function M.boss_order(ctx)
+    local map = ctx.bot.map
+    return map and not map.sub and not map.story and not map.resume and map.id == ctx.area:get_id()
+        and not zone_of(ctx.area) and ctx.cfg.clearing.kill_bosses ~= false and ctx.allows(M)
+        and (ctx.mcfg(M.id).explore == true or farming())
+end
+
 function M.before_boss(ctx)
+    if ctx.abyss_first then
+        return st.rest_pending or st.actionable or st.searching or
+            (st.pending_at ~= nil and ctx.now - st.pending_at < 3500)
+    end
     if not farming() or ctx.now - (st.pending_at or -math.huge) > PENDING_MS then return false end
     local minutes, map = ctx.bot.time_limit(), ctx.bot.map
     return minutes <= 0 or map == nil or ctx.now - map.started < minutes * 60000 - BOSS_TIME_MS
@@ -577,6 +589,7 @@ local function propose(ctx, out)
     if M.exiting(ctx) then add(out, exit_task(ctx)) return end
     local mc = ctx.mcfg(M.id)
     local zone = zone_of(ctx.area)
+    st.searching = false
     local pits = false
     if not zone then pits = propose_pits(ctx, out) end
     propose_chests(ctx, out, mc, zone)
@@ -592,7 +605,7 @@ local function propose(ctx, out)
             st.obj_open = objective_open()
         end
         if st.obj_open and not ctx.finishing_map and map_explored_by_clear(ctx) then
-            st.search, st.pending_at = nil, ctx.now
+            st.search, st.pending_at, st.searching = nil, ctx.now, true
         elseif st.obj_open then
             local f = frontier(ctx)
             if f then
@@ -616,7 +629,7 @@ end
 function M.propose(ctx, out)
     local first = #out + 1
     local finishing = ctx.finishing_map and not zone_of(ctx.area)
-    st.finish_pending = false
+    st.finish_pending, st.actionable = false, false
     propose(ctx, out)
     st.finish_pending = finishing and st.rest_pending
     for i = first, #out do
@@ -624,7 +637,7 @@ function M.propose(ctx, out)
         -- Distance scoring can push real work below the normal exit threshold.
         if finishing then t.collect = true end
         if not ctx.tasks.blacklist[t.key] and not ctx.tasks.done[t.key] and t.score > 0 then
-            st.pending_at = ctx.now
+            st.pending_at, st.actionable = ctx.now, true
             if finishing then st.finish_pending = true end
         end
     end
@@ -637,6 +650,49 @@ function M.propose(ctx, out)
         local a = summary(ctx)
         if a then a.goal, a.boss_waits = true, M.before_boss(ctx) end
     end
+end
+
+-- Filter before Route.focus can lock a cached boss hint and hide the pending pits.
+function M.order_tasks(ctx, list)
+    if not M.before_boss(ctx) then return list end
+    local keep = {}
+    for _, t in ipairs(list) do
+        local target = t.module.id == "clear" and (t.boss or t.completion_icon or t.key == "boss_spot"
+            or t.key:sub(1,10) == "boss_hint:")
+        if not target or t.engaged_boss then keep[#keep + 1] = t end
+    end
+    return keep
+end
+
+-- Anchor the pickup radius at the kill site so successive drops cannot lead back across the map.
+function M.boss_cleanup(ctx, list)
+    local map = ctx.bot.map
+    local a = map.abyss
+    if not a or a.total == 0 or a.closed ~= a.total or st.rest_pending or st.actionable or st.obj_open then
+        map.boss_cleanup = nil
+        return nil
+    end
+    local clear = ctx.bot.by_id.clear
+    if not clear or not clear.map_boss_done(ctx) then map.boss_cleanup = nil return nil end
+    local device, ph = ctx.bot.by_id.device, ctx.bot.by_id.playerhideout
+    if device and device.hold_exit and device.hold_exit("map done") then return nil end
+    if ph and ctx.bot.enabled(ph) and ph.hold_exit(ctx, "map done") then return nil end
+    local finish = map.boss_cleanup
+    if not finish then
+        finish = { x = ctx.pos.x, y = ctx.pos.y, at = ctx.now }
+        map.boss_cleanup = finish
+        core.log("Bot: Abyss complete and map boss dead, collecting local drops before portal")
+        Move.stop_moving()
+    end
+    local nearby = {}
+    for _, t in ipairs(list) do
+        if (t.kind == "loot" or t.kind == "bossloot" or t.kind == "wait_loot")
+            and t.cell and Move.dist(finish, t.cell) <= 65 then
+            nearby[#nearby + 1] = t
+        end
+    end
+    if #nearby > 0 then finish.last = ctx.now end
+    return nearby, ctx.now - finish.at >= 1800 and (not finish.last or ctx.now - finish.last >= 600)
 end
 
 function M.hold_exit(ctx)
