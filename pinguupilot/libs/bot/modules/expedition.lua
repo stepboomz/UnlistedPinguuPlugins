@@ -880,6 +880,8 @@ local function chain_frontier(list)
     end
 end
 
+local GRAB_MIN_POOL = 0.4
+local pool_share = require("bot.act").pool_share
 local HOLD_RADIUS = 25
 local CHAIN_KEY = "exped_chain"
 
@@ -953,6 +955,45 @@ function Sweep.select(ctx, s, c)
     return true
 end
 
+Sweep.CLAIM_MS = 20000
+
+function Sweep.gave_up(id)
+    local g = st.claims and st.claims[id]
+    return g ~= nil and g.given_up == true
+end
+
+-- A finished rune keeps its explosion open until the reward is taken, and it can
+-- stand further from the bot than the grab range. Go there instead of waiting.
+function Sweep.claim(ctx, s, cell, radius)
+    if pool_share(ctx.me) < GRAB_MIN_POOL then return nil end
+    local function charged(pos)
+        for _, x in ipairs(s.explosives) do
+            if dist(x.pos, pos) < CHAIN_STANDOFF and chain_live(s, x.pos) then return true end
+        end
+        return false
+    end
+    local best, bd = nil, math.huge
+    for _, r in ipairs(s.remnants) do
+        if r.state == 6 and r.targetable and r.distance < bd and dist(r.pos, cell) <= radius
+            and not Sweep.gave_up(r.id) and not charged(r.pos) then best, bd = r, r.distance end
+    end
+    if not best then return nil end
+    st.claims = st.claims or {}
+    local g = st.claims[best.id]
+    if not g then
+        g = { spent = 0, last = ctx.now }
+        st.claims[best.id] = g
+        core.log(string.format("Bot: Expedition rune %s is finished %.0f cells away, taking its reward", tostring(best.id), best.distance))
+    end
+    g.spent, g.last = g.spent + math.min(ctx.now - g.last, 500), ctx.now
+    if g.spent > Sweep.CLAIM_MS then
+        g.given_up = true
+        core.log("Bot: Expedition reward of rune " .. tostring(best.id) .. " cannot be taken, going on without it")
+        return nil
+    end
+    return best
+end
+
 function Sweep.wait(ctx, s, cell, radius)
     local wait = (tonumber(ctx.mcfg(M.id).chain_wait) or 3) * 1000
     local busy, paid, spawning = false, false, false
@@ -960,7 +1001,7 @@ function Sweep.wait(ctx, s, cell, radius)
         if dist(r.pos, cell) <= radius then
             if r.state == 3 or r.state == 4 then spawning = true end
             if r.state == 5 and not (st.running and st.running[r.id] and st.running[r.id].ignored)
-                or r.state == 6 and r.targetable then busy = true end
+                or r.state == 6 and r.targetable and not Sweep.gave_up(r.id) then busy = true end
             if (r.state == 7 or r.state == 8) and dist(ctx.pos, r.pos) <= HOLD_RADIUS then paid = true end
         end
     end
@@ -1448,9 +1489,6 @@ end
 local GRAB_SCORE = 30000
 local GRAB_LIMIT_MS = 4000
 local GRAB_PAUSE_MS = 8000
-local GRAB_MIN_POOL = 0.4
-
-local pool_share = require("bot.act").pool_share
 
 local function nearest_grab(ctx, s)
     local range = tonumber(ctx.mcfg(M.id).grab_range) or 30
@@ -2675,6 +2713,11 @@ local function follow_chain(ctx, task, s, c)
     local d = dist(ctx.pos, cell)
     local tag = c.i .. "/" .. #c.cells
     local live = chain_live(s, cell)
+    local ready = not live and Sweep.claim(ctx, s, cell, explosion_range(ctx))
+    if ready then
+        interact(ctx, task, ready.entity, "claim:" .. ready.id, "Taking expedition remnant reward")
+        return "running", "Taking expedition remnant reward"
+    end
     if live or d > HOLD_RADIUS then c.hold = nil end
     if not c.hold then
         local near = live and CHAIN_STANDOFF or HOLD_RADIUS - 8
