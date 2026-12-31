@@ -142,6 +142,7 @@ end
 
 local FENCE_LIFE_MS = 400
 local ROLL_LENGTH = 20
+Move.ROLL_LENGTH = ROLL_LENGTH
 local fence = nil
 
 function Move.set_fence(f)

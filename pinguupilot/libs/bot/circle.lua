@@ -51,46 +51,53 @@ local function crowd(cell, rows)
     return n
 end
 
--- Keep the same lateral axis for the engagement. Recomputing a tangent
--- from the player every step would trace a circle again.
-function Circle.cross(pos, target, id, now, near, rolling, remnant)
-    local key = remnant and "remnant" or "combat"
-    local line = s[key]
+-- Only use lateral movement for an unattended Expedition remnant.
+function Circle.remnant_step(pos, target, id, now)
+    local line = s.remnant
     local dx, dy = pos.x-target.x, pos.y-target.y
     local d = math.sqrt(dx*dx+dy*dy)
     if not line or line.id ~= id or now-line.at > 2500 or Move.dist(line.origin,target)>18 then
         local x,y = 1,0
         if d > 0.5 then x,y=dx/d,dy/d end
         line = {id=id, origin={x=target.x,y=target.y}, x=-y,y=x}
-        s[key] = line
+        s.remnant = line
     end
     line.at = now
     local along = dx*line.x+dy*line.y
     if along >= 6 then line.side = -1 elseif along <= -6 then line.side = 1 end
     local sign = line.side or 1
-    local radius = remnant and 0 or math.min(near*0.75, math.max(6,dx*line.y-dy*line.x))
     for _, side in ipairs({sign,-sign}) do
-        if rolling and side*along > 5 then continue end
-        local x = target.x + line.y*radius + line.x*side*10
-        local y = target.y - line.x*radius + line.y*side*10
-        if rolling then
-            x,y = pos.x + line.x*side*20, pos.y + line.y*side*20
-        end
-        local cell = core.nav.find_walkable_cell(math.round(x),math.round(y),rolling and 0 or 2,{reachable=true})
+        local x = target.x + line.x*side*10
+        local y = target.y + line.y*side*10
+        local cell = core.nav.find_walkable_cell(math.round(x),math.round(y),2,{reachable=true})
         if cell and Move.dist(pos,cell)>=MIN_STEP and not Move.fenced(cell) and open(pos,cell,"walk") then
             local danger = core.nav.get_danger(cell)
-            if (not danger or not danger.in_danger) and (remnant or open(cell,target,"sight")) then
-                return {x=cell.x,y=cell.y,dir=side}
-            end
+            if not danger or not danger.in_danger then return {x=cell.x,y=cell.y,dir=side} end
         end
     end
+end
+
+-- Aim along the current player-to-enemy line. Once a roll passes the
+-- enemy the next observation naturally reverses the direction.
+local function toward(pos, target, rolling)
+    local d = Move.dist(pos,target)
+    if d < 0.5 then return nil end
+    local step = rolling and Move.ROLL_LENGTH or d - Move.ROLL_LENGTH / 2
+    if not rolling and step <= REACHED then return nil end
+    local x = pos.x + (target.x-pos.x)*step/d
+    local y = pos.y + (target.y-pos.y)*step/d
+    local cell = core.nav.find_walkable_cell(math.round(x),math.round(y),0,{reachable=true})
+    if not cell or Move.fenced(cell) or not open(pos,cell,"walk") then return nil end
+    local danger = core.nav.get_danger(cell)
+    if danger and danger.in_danger then return nil end
+    return {x=cell.x,y=cell.y,dir=s.dir}
 end
 
 function Circle.roll_target(target)
     local me = core.object_manager.get_local_player()
     local pos = me and me:get_position()
     if not pos or not target or not target.x or not target.y then return nil end
-    local c = Circle.cross(pos,target,target.id,core.get_update_time(),0,true,false)
+    local c = toward(pos,target,true)
     if c then return core.nav.grid_to_world(c.x,c.y) end
 end
 
@@ -133,16 +140,20 @@ function Circle.step(ctx, target, near)
     if not s.moved or Move.dist(s.moved, ctx.pos) >= MOVED_CELLS then
         s.moved, s.moved_at = { x = ctx.pos.x, y = ctx.pos.y }, now
     end
-    local lateral = ctx.cfg.clearing.back_forth == true
+    local through = ctx.cfg.clearing.back_forth == true
     local id = ctx.pilot.target_id()
-    if s.lateral ~= lateral or (lateral and s.target_id ~= id) then
-        s.spot, s.lateral, s.target_id, s.told = nil, lateral, id, false
+    if s.through ~= through or (through and s.target_id ~= id) then
+        s.spot, s.through, s.target_id, s.told = nil, through, id, false
+    end
+    if through and Move.dist(ctx.pos,target) <= Move.ROLL_LENGTH / 2 + REACHED then
+        s.spot, s.slot = nil, nil
+        return false
     end
     local spot = s.spot
     local age = spot and now - spot.at or math.huge
-    if not spot or Move.dist(ctx.pos, spot) <= REACHED or age > SPOT_MS or (age > MIN_SPOT_MS and Move.dist(spot.target, target) > TARGET_SHIFT) then
+    if not spot or (through and Move.dist(spot.target,target)>2) or Move.dist(ctx.pos, spot) <= REACHED or age > SPOT_MS or (age > MIN_SPOT_MS and Move.dist(spot.target, target) > TARGET_SHIFT) then
         if now < s.retry then return false end
-        if lateral then spot = Circle.cross(ctx.pos,target,id,now,near,false,false)
+        if through then spot = toward(ctx.pos,target,false)
         else spot = pick(ctx, target, near) end
         s.spot = spot
         if not spot then
@@ -167,11 +178,11 @@ function Circle.step(ctx, target, near)
         s.sent = now
         if not s.told then
             s.told = true
-            core.log(string.format("Bot: %s, %.0f cells away, range %.0f", lateral and "moving side to side" or "circling the target", Move.dist(ctx.pos, target), near))
+            core.log(string.format("Bot: %s, %.0f cells away, range %.0f", through and "closing in for a roll" or "circling the target", Move.dist(ctx.pos, target), near))
         end
     end
     if s.slot and not s.slot.walked then s.slot.walked = now end
-    Move.status = lateral and "moving side to side" or "circling the target"
+    Move.status = through and "closing in for a roll" or "circling the target"
     return true
 end
 
