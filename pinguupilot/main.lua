@@ -2844,6 +2844,7 @@ function on_workspace()
 end
 
 function on_unload(reason)
+    if Bot and Bot.hud_totals then pcall(Bot.hud_totals.save, Bot.session, core.get_update_time(), true) end
     pcall(BuffBook.flush)
     pcall(Profiles.flush)
     pcall(require("bot.store").flush)

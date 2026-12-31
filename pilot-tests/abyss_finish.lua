@@ -79,4 +79,24 @@ check(tick(16000,true).kind=="abyss_chest")
 chest=false
 check(not tick(16500,true) and abyss.hold_exit(ctx))
 check(not tick(20100,true) and not abyss.hold_exit(ctx))
+map={id="MapCaldera"}
+ctx.map,ctx.bot.map=map,map
+abyss.on_area(ctx.area)
+tasks.reset()
+visible,state,gate,mc.enter_depths=true,2,true,true
+ctx.pos=pit.get_position()
+ctx.act={interact=function()return "sent" end}
+local enter=tick(21000,true)
+check(enter and enter.kind=="abyss_enter")
+check(tasks.run(tasks.choose({enter}),ctx)=="running")
+check(not map.abyss_pits[1021].entered)
+abyss.on_area({get_id=function()return "Abyss_Depths3" end})
+abyss.on_area(ctx.area)
+tasks.reset()
+visible=false
+door.get_id=function()return 334 end
+check(not tick(22000,true) and map.abyss.closed==1 and map.abyss.total==1)
+visible,state,gate=true,1,false
+pit.get_id=function()return 1022 end
+check(tick(23000,true).entity_id==1022 and map.abyss.closed==1 and map.abyss.total==2)
 return n

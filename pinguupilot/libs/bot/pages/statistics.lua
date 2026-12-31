@@ -9,7 +9,7 @@ local CHART_MAPS = 40
 local TABLE_MAPS = 15
 local GOOD = "map done"
 
-local confirm = false
+local confirm, confirm_hud = false, false
 local chart = { maps = nil, values = {} }
 
 local function values(data)
@@ -32,7 +32,7 @@ end
 
 local function reset_button()
     if not confirm then
-        if kit.button("Reset statistics", { kind = "ghost", icon = "trash-2" }) then confirm = true end
+        if kit.button("Reset statistics", { kind = "ghost", icon = "trash-2" }) then confirm, confirm_hud = true, false end
         return
     end
     if kit.button("Really reset", { kind = "danger", icon = "trash-2" }) then
@@ -43,7 +43,23 @@ local function reset_button()
     if kit.button("Keep them", { kind = "ghost" }) then confirm = false end
 end
 
+local function hud_button()
+    if not confirm_hud then
+        if kit.button("Reset HUD totals", { kind = "ghost", icon = "trash-2" }) then
+            confirm_hud, confirm = true, false
+        end
+        return
+    end
+    if kit.button("Confirm HUD reset", { kind = "danger", icon = "trash-2" }) then
+        Bot.hud_totals.reset(Bot.session, core.get_update_time())
+        confirm_hud = false
+    end
+    kit.same_line()
+    if kit.button("Cancel HUD reset", { kind = "ghost" }) then confirm_hud = false end
+end
+
 function S.draw()
+    hud_button()
     local data = Bot.stats.data()
     local t = data.total
     local maps, value = Bot.stats.per_hour()

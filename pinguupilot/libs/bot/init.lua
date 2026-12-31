@@ -135,7 +135,8 @@ Bot.pilot = {
     reach = function() return 40 end,
 }
 Bot.map = nil
-Bot.session = { started = nil, maps = 0, deaths = 0, loot = 0, value = 0, value_ex = 0 }
+Bot.hud_totals = require("bot.hud_totals")
+Bot.session = Bot.hud_totals.load()
 Bot.events = {}
 Bot.pickups = {}
 
@@ -1617,7 +1618,10 @@ local function exit_map(ctx, reason)
             return
         end
     end
-    if not Bot.map.resume then finish_map(reason) end
+    -- Returning from the Depths must not finalize the parent map or lose its pits.
+    local abyss = Bot.by_id.abyss
+    local returning = Bot.map.sub and reason == "nothing left" and abyss and abyss.in_depths(ctx)
+    if not Bot.map.resume and not returning then finish_map(reason) end
     local portal = Act.own_portal(ctx.me, 60)
     if exit_state.portal_map ~= Bot.map then exit_state.portal_map, exit_state.portal_since = Bot.map, nil end
     if portal then exit_state.portal_since = exit_state.portal_since or ctx.now end
@@ -1633,6 +1637,7 @@ local function exit_map(ctx, reason)
     if portal then
         exit_state.blocked_since = nil
         local st = Act.interact(ctx, portal, "exit_portal")
+        if abyss then abyss.portal_result(ctx, st) end
         Bot.status = "leaving: " .. reason .. " (" .. st .. ")"
         return
     end
@@ -1763,6 +1768,11 @@ local function map_tick(ctx)
         if reason then exit_map(ctx, reason) return end
         Bot.map.idle_since = Bot.map.idle_since or ctx.now
         Bot.status = "nothing to do"
+        if not Bot.story_on() and abyss and abyss.depths_clear(ctx)
+            and ctx.now - Bot.map.idle_since >= 2500 and enemies_near(CLEAR_BEFORE_PORTAL) == 0 then
+            exit_map(ctx, "nothing left")
+            return
+        end
         if Bot.story_on() then
             if ctx.now - Bot.map.idle_since > STORY_RETRY_MS and Bot.by_id.story.retry(ctx) then Bot.map.idle_since = nil end
             return
@@ -1955,7 +1965,7 @@ function Bot.start()
     Bot.running = true
     Bot.stop_after_map = false
     Bot.phase = "idle"
-    Bot.session = { started = core.get_update_time(), maps = 0, deaths = 0, loot = 0, value = 0, value_ex = 0 }
+    Bot.session.started = core.get_update_time()
     Stats.session_start(Store.cfg(), core.get_update_time())
     Tasks.reset()
     Move.reset()
@@ -2021,7 +2031,9 @@ function Bot.stop(reason)
         Store.touch()
     end
     Bot.running = false
+    if Bot.by_id.abyss then Bot.by_id.abyss.cancel_exit() end
     Bot.stopped_at = core.get_update_time()
+    Bot.hud_totals.stop(Bot.session, Bot.stopped_at)
     Bot.phase = "idle"
     Bot.status = "stopped: " .. tostring(reason)
     Move.release_all()
@@ -2058,6 +2070,7 @@ end
 function Bot.tick(now)
     log_status(now)
     Dashboard.tick(Bot, now)
+    if Bot.running then Bot.hud_totals.save(Bot.session, now) end
     Store.flush()
     Move.mouse_fallback = Store.cfg().movement.mouse_fallback == true
     Move.avoid_danger = Store.cfg().evade.enabled == true
@@ -2088,8 +2101,8 @@ function Bot.tick(now)
     if not input.game_paused then Bot.paused_since = nil end
     if input.game_paused then Bot.paused_since = Bot.paused_since or now end
     local abyss = Bot.by_id.abyss
-    if input.game_paused and abyss and abyss.confirm_exit and Tasks.current and Tasks.current.kind == "abyss_exit" then
-        local ok, handled = pcall(abyss.confirm_exit, Tasks.current, now)
+    if input.game_paused and abyss and abyss.confirm_exit then
+        local ok, handled = pcall(abyss.confirm_exit, now)
         if ok and handled then
             Bot.status = "Leaving the Abyss zone"
             return

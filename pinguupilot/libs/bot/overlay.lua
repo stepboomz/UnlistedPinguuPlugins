@@ -309,7 +309,7 @@ end
 
 local function session_cells(theme, clock)
     local s = Bot.session
-    local seconds = s.started and (clock - s.started) / 1000 or 0
+    local seconds = Bot.hud_totals.elapsed(s, clock) / 1000
     if Bot.story_on() then
         local done, total = Bot.by_id.story.progress(clock)
         return {
@@ -420,7 +420,7 @@ end
 
 local function draw_session(theme, clock)
     local cells, time = session_cells(theme, clock)
-    caption(theme, "Since the start", time)
+    caption(theme, "Since reset", time)
     panel:canvas(40, function(p) draw_numbers(p, theme, cells) end)
 end
 

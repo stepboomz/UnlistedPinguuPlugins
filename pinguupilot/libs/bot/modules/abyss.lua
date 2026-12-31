@@ -95,7 +95,7 @@ end
 
 local function transition_key(ctx, e)
     local p = e:get_position() or { x = 0, y = 0 }
-    return tostring(ctx.area:get_id()) .. ":" .. tostring(e:get_id()) .. ":" .. math.floor(p.x / 10) .. ":" .. math.floor(p.y / 10)
+    return tostring(ctx.bot.map) .. ":" .. tostring(ctx.area:get_id()) .. ":" .. tostring(e:get_id()) .. ":" .. math.floor(p.x / 10) .. ":" .. math.floor(p.y / 10)
 end
 
 local function allow_entry(mc, dest)
@@ -180,12 +180,15 @@ local function note_pit(ctx, id, p, s)
         core.log(string.format("Bot: abyss pit %s at %d,%d: state %s -> %s", tostring(id), p.x, p.y, tostring(known.state), tostring(s)))
         known.state = s
     end
+end
+
+local function recount(ctx)
     local a = summary(ctx)
     if not a then return end
     a.total, a.closed, a.given_up = 0, 0, 0
     for pit_id, pit in pairs(st.pits) do
         a.total += 1
-        if pit.state and pit.state ~= STATE_ACTIVE and pit.state ~= STATE_SPAWNING and pit.state ~= 0 then
+        if pit.entered or pit.state and pit.state ~= STATE_ACTIVE and pit.state ~= STATE_SPAWNING and pit.state ~= 0 then
             a.closed += 1
         elseif st.rest_till[pit_id] == math.huge then
             a.given_up += 1
@@ -235,10 +238,18 @@ function M.on_area(area)
     for k, at in pairs(completed) do
         if now_s - at > COMPLETED_TTL_S then completed[k] = nil end
     end
-    if zone_of(area) and pending then
-        completed[pending] = now_s
-        pending = nil
+    if pending and area and area:get_id() == pending.dest and now_s - pending.at <= 60 then
+        completed[pending.key] = now_s
+        if pending.pit then
+            pending.pit.entered = true
+            core.log("Bot: verified Abyss entry from pit " .. tostring(pending.id))
+        end
+        if pending.map then
+            pending.map.abyss_gates = pending.map.abyss_gates or {}
+            pending.map.abyss_gates[pending.pos] = true
+        end
     end
+    pending = nil
 end
 
 local function add(out, t)
@@ -278,6 +289,7 @@ local function propose_pits(ctx, out)
     for id, p in pairs(st.pits) do
         local key = "abyss_pit:" .. id
         local rest = st.rest_till[id] or 0
+        if p.entered then continue end
         if ctx.tasks.blacklist[key] then
             if rest ~= math.huge then
                 core.log("Bot: skipping blocked Abyss pit " .. id .. " after repeated failures")
@@ -304,6 +316,7 @@ local function propose_pits(ctx, out)
             end
         end
     end
+    recount(ctx)
     return any
 end
 
@@ -346,10 +359,12 @@ local function propose_transitions(ctx, out, mc)
         local okD, dest = pcall(e.get_target_area, e)
         if id and p and okD and dest and allow_entry(mc, dest) then
             local key = transition_key(ctx, e)
-            if not completed[key] then
+            local pos = dest .. ":" .. math.floor(p.x) .. "," .. math.floor(p.y)
+            local map = ctx.bot.map
+            if not completed[key] and not (map and map.abyss_gates and map.abyss_gates[pos]) then
                 add(out, {
                     key = "abyss_enter:" .. id, kind = "abyss_enter", label = "Entering " .. area_name(dest), entity_id = id, cell = p,
-                    data = { gate = key }, interrupt = Move.dist(ctx.pos, p) <= PIT_RANGE,
+                    data = { gate = key, dest = dest, pos = pos }, interrupt = Move.dist(ctx.pos, p) <= PIT_RANGE,
                     score = ctx.score(150, ctx.priority("abyss_depths"), Move.dist(ctx.pos, p)),
                 })
             end
@@ -394,7 +409,7 @@ local function update_zone(ctx, zone)
             z.final_found = true
             core.log("Bot: found the abyss final chests")
         end
-        if z.final_found and not z.final_open_at then
+        if #finals > 0 and z.final_found and not z.final_open_at then
             local all = true
             for _, c in ipairs(finals) do
                 if c:is_opened() ~= true then all = false end
@@ -490,9 +505,13 @@ local function propose_zone(ctx, out, mc, zone)
             data = { near = 20 }, score = ctx.score(110, ctx.priority("abyss_chest"), Move.dist(ctx.pos, z.furthest)),
         })
     end
-    if #out > 0 then
-        z.last_action = ctx.now
-        return
+    -- Finished or blacklisted targets are dropped by Tasks.collect. They must
+    -- not hide the exit from the planner when nothing else is actionable.
+    for _, t in ipairs(out) do
+        if not ctx.tasks.done[t.key] and not ctx.tasks.blacklist[t.key] and t.score > 0 then
+            z.last_action = ctx.now
+            return
+        end
     end
     local explore = (zone == "depths" and not z.final_found) or mc.full_explore or (zone == "boss" and not z.boss_killed)
     if explore then
@@ -500,8 +519,8 @@ local function propose_zone(ctx, out, mc, zone)
         if f then
             z.last_action = ctx.now
             add(out, {
-                key = "abyss_explore:" .. tostring(f.id), kind = "abyss_move", label = "Exploring Abyss", cell = f.cell, collect = true,
-                data = { near = 10 }, repeatable = true, score = 40,
+                key = "abyss_search:" .. f.x .. "," .. f.y, kind = "abyss_move", label = "Exploring Abyss", cell = f, collect = true,
+                data = { near = 10, search = true }, repeatable = true, score = 40,
             })
             return
         end
@@ -733,16 +752,44 @@ local function run_pit(task, ctx)
     return "done", "no objectives"
 end
 
--- The leave prompt pauses the game, so normal task execution cannot answer it.
-function M.confirm_exit(task, now)
-    if not task or task.module ~= M or task.kind ~= "abyss_exit" then return false end
-    local request = task.state and task.state.depths_exit
-    if not request or now < request.at or now - request.at > 10000 then return false end
+-- Only called when no task was selected. Leave the parent map open.
+function M.in_depths(ctx)
+    return zone_of(ctx.area) == "depths"
+end
+
+function M.depths_clear(ctx)
+    if not M.in_depths(ctx) then return false end
+    local clear = ctx.bot.by_id.clear
+    local z = st.zone
+    return clear and clear.explored() >= 1 and not (z.final_found and not z.final_open_at)
+        and (not z.final_open_at or ctx.now - z.final_open_at >= FINAL_CHEST_LOOT_CAP_MS)
+end
+
+function M.cancel_exit()
+    st.exit_request = nil
+end
+
+-- A fallback portal has no current task. Arm only on an actual bot interaction,
+-- independently of scheduler changes, and clear the request on area reset.
+function M.portal_result(ctx, result)
+    if result == "sent" and zone_of(ctx.area) == "depths" then
+        st.exit_request = { at = ctx.now, area = ctx.area:get_id(), tries = 0, next_try = ctx.now }
+    end
+end
+
+function M.confirm_exit(now)
+    local request = st.exit_request
+    if not request then return false end
+    if now < request.at or now - request.at > 10000 then M.cancel_exit() return false end
     local area = core.object_manager.get_current_area()
-    if zone_of(area) ~= "depths" or area:get_id() ~= request.area then return false end
+    if zone_of(area) ~= "depths" or area:get_id() ~= request.area then M.cancel_exit() return false end
     local q = core.game_ui.get_confirmation()
-    if not q or q.kind ~= "confirmation" or not q.yes or not q.no
-        or q.message ~= "Are you sure you want to leave the area?" then return false end
+    if not q then return false end
+    if q.kind ~= "confirmation" or q.message ~= "Are you sure you want to leave the area?" then
+        M.cancel_exit()
+        return false
+    end
+    if not q.yes or not q.no then return false end
     if request.sent or now < request.next_try then return true end
     if request.tries >= 3 then return false end
     request.tries += 1
@@ -758,9 +805,7 @@ local function run_exit(task, ctx)
     if portal then
         local res, why = ctx.act.interact(ctx, portal, "abyss_exit_portal")
         if res == "fail" then return "running", "portal: " .. tostring(why) end
-        if res == "sent" and zone_of(ctx.area) == "depths" then
-            task.state.depths_exit = { at = ctx.now, area = ctx.area:get_id(), tries = 0, next_try = ctx.now }
-        end
+        M.portal_result(ctx, res)
         return "running", "taking the portal (" .. tostring(res) .. ")"
     end
     ctx.act.open_portal(ctx.now, ctx.cfg.movement and ctx.cfg.movement.portal_key)
@@ -820,7 +865,6 @@ function M.run(task, ctx)
         return "running", "opening (" .. tostring(res) .. ")"
     end
     if k == "abyss_enter" then
-        pending = task.data and task.data.gate
         if Move.dist(ctx.pos, p) > TRANSITION_REACHED then
             local res, why = Move.to(ctx, p, task.key .. ":approach", { near = TRANSITION_REACHED - 2 })
             if res == "fail" then return "fail", why end
@@ -830,8 +874,18 @@ function M.run(task, ctx)
         if res == "fail" then return "fail", why end
         if res == "sent" then
             task.state.sends = (task.state.sends or 0) + 1
+            -- Associate only the nearest active pit with a confirmed zone change.
+            local nearest, distance = nil, TRANSITION_REACHED
+            for id, pit in pairs(st.pits) do
+                if not pit.entered and (pit.state == STATE_SPAWNING or pit.state == STATE_ACTIVE) then
+                    local d = Move.dist(p, pit)
+                    if d < distance then nearest, distance = id, d end
+                end
+            end
+            pending = { key = task.data.gate, dest = task.data.dest, pos = task.data.pos,
+                map = ctx.bot.map, pit = st.pits[nearest], id = nearest, at = os.time() }
             if task.state.sends > 8 then
-                if pending then completed[pending] = os.time() end
+                completed[pending.key] = os.time()
                 pending = nil
                 return "fail", "transition does not react"
             end
