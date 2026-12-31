@@ -1248,10 +1248,10 @@ function runner.cast(h, target, location, opts)
         return false
     end
     local lateral = item.id == "dodge_roll" and Bot.running and Bot.phase == "map" and tick.target_row
-        and Bot.cfg().clearing.back_forth == true and (item.target or 1) == 1
+        and (Bot.cfg().clearing.back_forth == true or Bot.cfg().clearing.roll_circle == true) and (item.target or 1) == 1
     local tgt
     if lateral then
-        tgt = require("bot.circle").roll_target(tick.target_row)
+        tgt = require("bot.circle").roll_target(tick.target_row, Bot.cfg().clearing.roll_circle == true)
         if not tgt then return false end
     else
         tgt = resolve_target(h, target, location)

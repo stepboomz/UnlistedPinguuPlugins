@@ -78,6 +78,7 @@ local function attack_card(e)
             W.number(e, "strike_every", "At the latest after", { min = 0.5, max = 8, decimals = 1, step = 0.5, unit = "s" })
         end)
         W.toggle(e, "stay_in_range", "Stay close enough to attack", "Unless the danger is high")
+        W.toggle(e, "mana_retreat", "Step back when mana runs out", "If damage is taken from mana first")
     end)
 end
 

@@ -93,10 +93,57 @@ local function toward(pos, target, rolling)
     return {x=cell.x,y=cell.y,dir=s.dir}
 end
 
-function Circle.roll_target(target)
+-- Rolls that go around the target. A roll always covers its full length, so the
+-- landing spots of 16 directions are compared: near the ring, few monsters on the
+-- way and at the end, same turning direction as before.
+local RING, WAYS, BODY = 18, 16, 5
+local WAY_COST, LAND_COST, TURN_BACK_COST = 9, 3, 8
+
+local function around(pos, target)
+    local rows = {}
+    for _, r in ipairs(require("snapshot").threats({ range = 60, limit = 40 }) or {}) do
+        if r.x and r.targetable ~= false and (r.health_percent == nil or r.health_percent > 0) then rows[#rows + 1] = r end
+    end
+    local len = Move.ROLL_LENGTH
+    local found = {}
+    for i = 1, WAYS do
+        local a = i * 2 * math.pi / WAYS
+        local ux, uy = math.cos(a), math.sin(a)
+        local x, y = pos.x + ux * len, pos.y + uy * len
+        local cost = math.abs(Move.dist({ x = x, y = y }, target) - RING)
+        for _, r in ipairs(rows) do
+            local dx, dy = r.x - pos.x, r.y - pos.y
+            local along, side = dx * ux + dy * uy, math.abs(dx * uy - dy * ux)
+            -- What already touches us counts only when it stands in the way.
+            if along > 1 and along < len and side < BODY then cost += WAY_COST * (1 - side / (BODY * 2)) end
+            if Move.dist(r, { x = x, y = y }) < CROWD_CELLS then cost += LAND_COST end
+        end
+        local turn = (pos.x - target.x) * (y - target.y) - (pos.y - target.y) * (x - target.x)
+        local dir = turn < 0 and -1 or 1
+        if dir ~= s.dir then cost += TURN_BACK_COST end
+        found[i] = { x = x, y = y, dir = dir, cost = cost }
+    end
+    table.sort(found, function(p, q) return p.cost < q.cost end)
+    for _, f in ipairs(found) do
+        local cell = core.nav.find_walkable_cell(math.round(f.x), math.round(f.y), 2, { reachable = true })
+        if cell and not Move.fenced(cell) and open(pos, cell, "walk") then
+            local danger = core.nav.get_danger(cell)
+            if not danger or not danger.in_danger then
+                s.dir = f.dir
+                return { x = cell.x, y = cell.y, dir = f.dir }
+            end
+        end
+    end
+end
+
+function Circle.roll_target(target, circle)
     local me = core.object_manager.get_local_player()
     local pos = me and me:get_position()
     if not pos or not target or not target.x or not target.y then return nil end
+    if circle then
+        local c = around(pos, target)
+        return c and core.nav.grid_to_world(c.x, c.y) or nil
+    end
     local c = toward(pos,target,true)
     if c then return core.nav.grid_to_world(c.x,c.y) end
 end
@@ -140,7 +187,7 @@ function Circle.step(ctx, target, near)
     if not s.moved or Move.dist(s.moved, ctx.pos) >= MOVED_CELLS then
         s.moved, s.moved_at = { x = ctx.pos.x, y = ctx.pos.y }, now
     end
-    local through = ctx.cfg.clearing.back_forth == true
+    local through = ctx.cfg.clearing.back_forth == true and ctx.cfg.clearing.roll_circle ~= true
     local id = ctx.pilot.target_id()
     if s.through ~= through or (through and s.target_id ~= id) then
         s.spot, s.through, s.target_id, s.told = nil, through, id, false

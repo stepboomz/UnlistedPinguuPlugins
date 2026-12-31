@@ -63,6 +63,7 @@ local function distance_card(cl)
         W.number(cl, "fight_distance", "Fight from", { min = 0, max = 80, unit = "cells", detail = "0 = as far as your skills reach" })
         W.toggle(cl, "circle", "Keep moving around the target", "Needs a distance of 16 or more")
         W.toggle(cl, "back_forth", "Roll through the enemy", "Close in and roll back through the target")
+        W.toggle(cl, "roll_circle", "Roll in a circle around the enemy", "Goes around the pack instead of through it")
         if Bot.story_on() then
             kit.space(8)
             Parts.link("The Story has its own distance", "It is used while the bot plays the campaign", "story")

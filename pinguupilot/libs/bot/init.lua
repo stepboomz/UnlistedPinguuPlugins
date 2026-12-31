@@ -259,6 +259,14 @@ if core.storage.read_export then
         cfg.clearing.back_forth = true
         Store.touch()
     end
+    if cfg and cfg.clearing and cfg.clearing.roll_circle == nil then
+        cfg.clearing.roll_circle = true
+        Store.touch()
+    end
+    if cfg and cfg.evade and cfg.evade.mana_retreat == nil then
+        cfg.evade.mana_retreat = true
+        Store.touch()
+    end
 end
 
 local STORY_RETRY_MS = 3000
@@ -763,6 +771,20 @@ function Bot.survive_watch(ctx)
     survive.corner(ctx)
     local cornered = survive.is_cornered(now)
     if v and not cornered and survive.flee(ctx, v) then return true end
+    if v and not cornered then
+        survive.drain_env = survive.drain_env or {
+            dist = Move.dist, issue = Move.issue, retreat = retreat_cell,
+            push = function(c, cell) survive.push(c, cell, true) end,
+        }
+        survive.drain_env.hit_at = survive.hit_at
+        local away, note = require("bot.drain").step(ctx, v, survive.drain_env)
+        if away then
+            survive.dest, survive.still_at = nil, now
+            Bot.dodge_until = now + PUSH_HOLD_MS
+            Bot.status = note
+            return true
+        end
+    end
     if not survive.pos or Move.dist(survive.pos, ctx.pos) > 3 then
         survive.pos, survive.still_at, survive.still_hp = { x = ctx.pos.x, y = ctx.pos.y }, now, hp
     end
@@ -2366,6 +2388,7 @@ function Bot.area_change(area)
     Bot.stall.reset()
     Bot.loot_watch.reset()
     Circle.reset()
+    require("bot.drain").reset()
     Immune.on_area()
     local keep = Bot.map and Bot.map.resume and area and (area_kind(area) ~= "map" or area:get_id() == Bot.map.id)
     local sub_switch = Bot.map and not Bot.map.finished and area and area_kind(area) == "map" and (sub_area(area) or (Bot.map.sub and area:get_id() == Bot.map.id))
