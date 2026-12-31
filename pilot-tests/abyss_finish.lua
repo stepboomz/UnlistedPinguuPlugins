@@ -15,6 +15,9 @@ local core={data={},log=function()end,get_update_time=function()return now end,
         if q.path_prefix:find("Transition") then return gate and {door} or {} end
         return visible and {pit} or {}
     end}}
+local Trip=(function()
+-- TRIP
+end)()
 local route=(function()
 -- ROUTE
 end)()
@@ -143,4 +146,38 @@ check(not abyss.boss_order(ctx))
 map.sub=nil
 mc.explore=false
 check(not abyss.boss_order(ctx))
+-- A reloaded module has no in-memory transition cache. Reuse the verified
+-- entrance records only for the original map or its exact Depths instance.
+if Trip then
+    local saved
+    core.storage={set=function(_,v)saved=v return true end,get=function()return saved end}
+    local parent={get_id=function()return map.id end,get_instance_id=function()return 91 end}
+    local depths={get_id=function()return "Abyss_Depths3" end,get_instance_id=function()return 92 end}
+    map.instance,map.sub,map.sub_instance="91","Abyss_Depths3","92"
+    map.name,map.entered_at,map.started,map.loot,map.kills="Caldera",12345,1000,20,400
+    map.stats_base={started=8000,loot=7}
+    Trip.save(map,33000,true)
+    check(saved and #saved.pits==2)
+    local resumed=Trip.restore(depths,50000)
+    check(resumed and resumed.entered_at==12345 and resumed.started==18000 and resumed.loot==20)
+    check(resumed.stats_base.started==25000 and resumed.abyss_pits[1021].entered)
+    local other={get_id=parent.get_id,get_instance_id=function()return 93 end}
+    check(not Trip.restore(other,50000))
+    local wrong={get_id=depths.get_id,get_instance_id=function()return 93 end}
+    check(not Trip.restore(wrong,50000))
+    local back,returned=Trip.restore(parent,60000)
+    check(returned and back.sub==nil and back.kills==400)
+    map=back
+    ctx.map,ctx.bot.map,ctx.area=map,map,parent
+    ctx.abyss_first,mc.explore,gate,visible=false,false,true,false
+    abyss.on_area(parent)
+    tasks.reset()
+    door.get_id=function()return 665 end
+    door.get_position=function()return {x=1394,y=517}end
+    check(not tick(61000,true))
+    door.get_position=function()return {x=1570,y=517}end
+    check(tick(62000,true).kind=="abyss_enter")
+    Trip.clear()
+    check(not Trip.restore(parent,63000))
+end
 return n

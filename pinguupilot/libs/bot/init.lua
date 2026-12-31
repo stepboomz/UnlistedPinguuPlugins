@@ -152,6 +152,7 @@ end
 
 local Dashboard = require("bot.dashboard")
 Bot.loot_watch = require("bot.loot_watch")
+Bot.abyss_trip = require("bot.abyss_trip")
 
 function Bot.event(text)
     Dashboard.write(Bot.map, "event", text)
@@ -869,6 +870,7 @@ local function start_map(area, now)
         id = area:get_id(), name = area:get_name() or area:get_id(), started = now, kills = 0,
         rare_kills = 0, loot = 0, value = 0, value_ex = 0, deaths = 0, exit_reason = nil, entered_at = os.time(),
     }
+    Bot.map.instance = Bot.abyss_trip.instance(area)
     Bot.map.story = Bot.story_on()
     Dashboard.enter(Bot.map)
     Bot.event("entered " .. tostring(Bot.map.name))
@@ -880,6 +882,7 @@ end
 local function finish_map(reason)
     if not Bot.map or Bot.map.finished then return end
     Bot.map.finished = true
+    if Bot.map.abyss_gates then Bot.abyss_trip.clear() end
     Bot.map.exit_reason = reason
     if Bot.map.story then return end
     Stats.add_map(Bot.map)
@@ -1716,13 +1719,28 @@ function Bot.dodge_first(ctx)
 end
 
 local function map_tick(ctx)
+    if not Bot.map and not Bot.story_on() then
+        local restored, returned = Bot.abyss_trip.restore(ctx.area, ctx.now)
+        if restored then
+            Bot.map, Bot.map_new = restored, false
+            Bot.event((returned and "back in " or "resumed Abyss trip in ") .. tostring(restored.sub or restored.name))
+        end
+    end
     if not Bot.map or Bot.map_new then
         Bot.map_new = false
-        if Bot.map and not Bot.map.finished and ctx.area:get_id() ~= Bot.map.id and sub_area(ctx.area) then
+        if Bot.map and not Bot.map.finished and not Bot.map.resume and not Bot.map.sub and Bot.map.abyss_gates
+            and Bot.map.id == ctx.area:get_id() and Bot.map.instance and Bot.map.instance == Bot.abyss_trip.instance(ctx.area) then
+            -- An area notification can repeat after a reconnect in the same instance.
+            Bot.event("resumed Abyss trip in " .. tostring(Bot.map.name))
+        elseif Bot.map and not Bot.map.finished and ctx.area:get_id() ~= Bot.map.id and sub_area(ctx.area) then
             Bot.map.sub = ctx.area:get_id()
+            Bot.map.sub_instance = Bot.abyss_trip.instance(ctx.area)
+            Bot.abyss_trip.save(Bot.map, ctx.now, true)
             Bot.event("entered " .. tostring(ctx.area:get_name() or Bot.map.sub) .. " (part of " .. tostring(Bot.map.name) .. ")")
-        elseif Bot.map and Bot.map.sub and Bot.map.id == ctx.area:get_id() then
-            Bot.map.sub = nil
+        elseif Bot.map and Bot.map.sub and Bot.map.id == ctx.area:get_id()
+            and (not Bot.map.instance or Bot.map.instance == Bot.abyss_trip.instance(ctx.area)) then
+            Bot.map.sub, Bot.map.sub_instance = nil, nil
+            Bot.abyss_trip.save(Bot.map, ctx.now, true)
             Bot.event("back in " .. tostring(Bot.map.name))
         elseif Bot.map and Bot.map.resume and Bot.map.id == ctx.area:get_id() then
             Bot.map.resume = false
@@ -1735,6 +1753,7 @@ local function map_tick(ctx)
         end
     end
     ctx.map = Bot.map
+    Bot.abyss_trip.save(Bot.map, ctx.now, false)
     Bot.scan_loot(ctx.now, false)
     update_ignore(ctx.now)
     pcall(Move.update_door_links, ctx)
@@ -2075,6 +2094,7 @@ function Bot.stop(reason)
     Bot.running = false
     if Bot.by_id.abyss then Bot.by_id.abyss.cancel_exit() end
     Bot.stopped_at = core.get_update_time()
+    Bot.abyss_trip.save(Bot.map, Bot.stopped_at, true)
     Bot.hud_totals.stop(Bot.session, Bot.stopped_at)
     Bot.phase = "idle"
     Bot.status = "stopped: " .. tostring(reason)
@@ -2285,6 +2305,11 @@ function Bot.area_change(area)
             Trace.log("area " .. tostring(m.id))
             pcall(m.on_area, area)
         end
+    end
+    if sub_switch and Bot.map.abyss_gates and area:get_id() ~= Bot.map.id then
+        -- on_area has just verified the gate. Save before the first playable tick.
+        Bot.map.sub, Bot.map.sub_instance = area:get_id(), Bot.abyss_trip.instance(area)
+        Bot.abyss_trip.save(Bot.map, core.get_update_time(), true)
     end
     Trace.log("area done")
 end

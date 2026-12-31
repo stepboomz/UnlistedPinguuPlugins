@@ -2848,6 +2848,7 @@ function on_workspace()
 end
 
 function on_unload(reason)
+    if Bot and Bot.abyss_trip then pcall(Bot.abyss_trip.save, Bot.map, core.get_update_time(), true) end
     if Bot and Bot.hud_totals then pcall(Bot.hud_totals.save, Bot.session, core.get_update_time(), true) end
     pcall(BuffBook.flush)
     pcall(Profiles.flush)

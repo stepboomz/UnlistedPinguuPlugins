@@ -241,7 +241,7 @@ function M.on_area(area)
     if pending and area and area:get_id() == pending.dest and now_s - pending.at <= 60 then
         completed[pending.key] = now_s
         if pending.pit then
-            pending.pit.entered = true
+            pending.pit.entered, pending.pit.dest = true, pending.dest
             core.log("Bot: verified Abyss entry from pit " .. tostring(pending.id))
         end
         if pending.map then
@@ -361,7 +361,18 @@ local function propose_transitions(ctx, out, mc)
             local key = transition_key(ctx, e)
             local pos = dest .. ":" .. math.floor(p.x) .. "," .. math.floor(p.y)
             local map = ctx.bot.map
-            if not completed[key] and not (map and map.abyss_gates and map.abyss_gates[pos]) then
+            local used = map and map.abyss_gates and map.abyss_gates[pos]
+            -- Entity IDs may change after a reload. A small coordinate shift
+            -- at an already verified pit is still the same entrance.
+            if not used and map and map.abyss_pits then
+                for _, pit in pairs(map.abyss_pits) do
+                    if pit.entered and pit.dest == dest and Move.dist(p, pit) < 10 then
+                        used = true
+                        break
+                    end
+                end
+            end
+            if not completed[key] and not used then
                 add(out, {
                     key = "abyss_enter:" .. id, kind = "abyss_enter", label = "Entering " .. area_name(dest), entity_id = id, cell = p,
                     data = { gate = key, dest = dest, pos = pos }, interrupt = Move.dist(ctx.pos, p) <= PIT_RANGE,

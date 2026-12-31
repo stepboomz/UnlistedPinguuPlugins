@@ -10,6 +10,7 @@ local function consume_reset(bot, now)
     assert(bot.stats.reset())
     assert(bot.hud_totals.reset(bot.session, now))
     bot.stats.mark_reset(bot.map, now)
+    if bot.abyss_trip then bot.abyss_trip.save(bot.map, now, true) end
     if bot.loot_watch then bot.loot_watch.reset() end
     bot.pickups, bot.events, pending = {}, {}, nil
     assert(core.storage.set(KEY, id))
