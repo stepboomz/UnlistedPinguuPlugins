@@ -11,7 +11,7 @@ end
 local brk = { next_at = nil, until_at = nil }
 
 local function save()
-    core.storage.set(KEY, data)
+    return core.storage.set(KEY, data)
 end
 
 function Stats.data()
@@ -20,10 +20,28 @@ end
 
 function Stats.reset()
     data = { maps = {}, total = { maps = 0, seconds = 0, kills = 0, loot = 0, value = 0, deaths = 0 } }
-    save()
+    return save()
+end
+
+-- Keep combat, route progress and map timeout independent of the statistics clock.
+local counters = {"kills", "rare_kills", "loot", "value", "value_ex", "deaths"}
+function Stats.mark_reset(m, now)
+    if not m or m.finished then return end
+    local base = {started = now}
+    for _, k in ipairs(counters) do base[k] = m[k] or 0 end
+    m.stats_base = base
+end
+
+function Stats.view(m)
+    if not m or not m.stats_base then return m end
+    local row = table.clone(m)
+    row.started = m.stats_base.started
+    for _, k in ipairs(counters) do row[k] = math.max(0, (m[k] or 0) - m.stats_base[k]) end
+    return row
 end
 
 function Stats.add_map(m)
+    m = Stats.view(m)
     local seconds = math.floor((core.get_update_time() - m.started) / 1000)
     if seconds >= 30 or m.exit_reason then
         data.last_left = { name = tostring(m.name), at = os.time() }

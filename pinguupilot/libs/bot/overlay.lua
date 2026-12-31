@@ -480,6 +480,7 @@ function O.render(theme)
             update_goals(m, clock)
             local list = checklist(m)
             if #list > 0 then panel:canvas(math.min(MAX_GOALS, #list) * 19, function(p) draw_goals(p, theme, list) end) end
+            local m = Bot.stats.view(m)
             panel:canvas(40, function(p)
                 draw_numbers(p, theme, {
                     { "kills", tostring(m.kills) }, { "rares", tostring(m.rare_kills) }, { "items", tostring(m.loot) }, { "worth", money(m.value, m.value_ex), theme.warning },

@@ -26,6 +26,7 @@ function S.save(s, now, force)
     row.elapsed = S.elapsed(s, now)
     local ok, err = pcall(core.storage.set, KEY, row)
     if not ok then core.log("HUD totals save failed: " .. tostring(err)) end
+    return ok and err ~= false
 end
 
 function S.stop(s, now)
@@ -37,7 +38,7 @@ end
 function S.reset(s, now)
     for k, v in pairs(blank()) do s[k] = v end
     if s.started then s.since = now end
-    S.save(s, now, true)
+    return S.save(s, now, true)
 end
 
 return S
