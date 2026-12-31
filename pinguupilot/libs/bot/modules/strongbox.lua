@@ -42,6 +42,17 @@ end
 local GUARD_RANGE = 200
 local IDLE_FINISH_MS = 5000
 local MOD_WAIT_MS = 1000
+local CRAFT_TIMEOUT_MS = 10000
+local MAX_UNCHANGED = 3
+local MAX_CRAFTS = 9 -- three identification attempts plus up to six modifiers
+
+local function skip_box(ctx, st, id, reason)
+    st.used[id] = true
+    st.memory[id] = nil
+    ctx.bot.ignore(id)
+    core.log("Bot: skipping strongbox " .. tostring(id) .. ": " .. reason)
+    return "done", "skipped: " .. reason
+end
 
 local function chest(e)
     local ok, c = pcall(e.get_chest, e)
@@ -241,7 +252,9 @@ return Pickup.module({
         local c = chest(e)
         return c ~= nil and c.opened == true
     end,
-    run = function(e, task, ctx)
+    run = function(e, task, ctx, st)
+        local id = e:get_id()
+        if st.used[id] or ctx.bot.is_ignored(id) then return "done", "already skipped" end
         local c = chest(e)
         if not c then return "fail", "not a strongbox" end
         local mc = ctx.mcfg("strongbox")
@@ -263,25 +276,54 @@ return Pickup.module({
             if Move.dist(ctx.pos, p) > 12 then Move.to(ctx, p, task.key, { near = 10 }) end
             return "running", "waiting for the box to unlock"
         end
+        -- Keep limits per box, even if a fight interrupts and replaces the task.
+        st.crafts = st.crafts or {}
+        local b = st.crafts[id]
         local nmods = #(c.mods or {})
-        if s.rolled_at and ctx.now - s.rolled_at < MOD_WAIT_MS and nmods == s.rolled_mods and c.identified == s.rolled_id then
-            return "running", "waiting for the new mods"
-        end
         local craft = next_craft(c, mc)
+        if b and b.sent then
+            local changed = b.identified ~= c.identified or b.rarity ~= c.rarity or b.mods ~= nmods
+            if changed then
+                b.sent, b.tries = nil, 0
+            elseif ctx.now - b.start >= CRAFT_TIMEOUT_MS then
+                return skip_box(ctx, st, id, "craft timeout")
+            elseif ctx.now - b.sent < MOD_WAIT_MS then
+                return "running", "waiting for the new mods"
+            elseif b.tries >= MAX_UNCHANGED or (craft == "identify" and b.identifies >= MAX_UNCHANGED) then
+                return skip_box(ctx, st, id, "no change after " .. b.action)
+            end
+        end
         local cur = craft and CRAFT[craft]
         local item = cur and Items.find(cur.base)
         if item and Items.count(cur.base) > (craft == "identify" and 0 or (mc.keep or 0)) then
-            if Move.dist(ctx.pos, p) > 40 then
-                local res, why = Move.to(ctx, p, task.key, { near = 30 })
-                if res == "fail" then return "fail", why end
+            if b and (ctx.now - b.start >= CRAFT_TIMEOUT_MS or b.total >= MAX_CRAFTS
+                or (craft == "identify" and b.identifies >= MAX_UNCHANGED)) then
+                return skip_box(ctx, st, id, "craft limit")
+            end
+            local close = b and b.tries >= MAX_UNCHANGED - 1
+            if Move.dist(ctx.pos, p) > (close and 8 or 40) then
+                local res, why = Move.to(ctx, p, task.key .. ":craft", { near = close and 6 or 30 })
+                if res == "fail" then
+                    if close then return skip_box(ctx, st, id, "cannot move closer") end
+                    return "fail", why
+                end
                 return "running", "walking to the box"
             end
             if ctx.act.every("craft:" .. task.key, 300, ctx.now) then
-                core.inventory.use_on_entity("main", item, e, { queued = true })
-                s.rolled_at, s.rolled_mods, s.rolled_id = ctx.now, nmods, c.identified
+                b = b or { start = ctx.now, total = 0, tries = 0, identifies = 0 }
+                st.crafts[id] = b
+                b.total += 1
+                b.tries += 1
+                if craft == "identify" then b.identifies += 1 end
+                b.sent, b.action = ctx.now, craft
+                b.mods, b.identified, b.rarity = nmods, c.identified, c.rarity
                 s.last_action = ctx.now
+                core.inventory.use_on_entity("main", item, e, { queued = true })
             end
             return "running", cur.label
+        end
+        if b and b.sent then
+            return skip_box(ctx, st, id, "craft unconfirmed")
         end
         if mc.require_identified and c.identified == false and c.rarity ~= "normal" and c.rarity ~= "unique" then
             ctx.bot.ignore(e:get_id())
