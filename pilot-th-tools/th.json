@@ -113,7 +113,7 @@
   "Kind": "ชนิด",
   "Take": "เลือกใช้",
   "Run the map without it": "เปิดแผนที่ได้แม้ไม่มีแผ่นนี้",
-  "Improve it with currency": "ใช้เงินปรับปรุงแผ่น",
+  "Improve it with currency": "ใช้ไอเทมคราฟต์แผ่น",
   "Tablets for all maps": "แผ่นเสริมทุกแผนที่",
   "Tablets for Ritual": "แผ่นเสริมสำหรับ Ritual",
   "Use a Ritual tablet": "ใช้แผ่น Ritual",
@@ -124,7 +124,7 @@
   "Own tablets here": "กำหนดแผ่นแยก",
   "Tablets for Expedition": "แผ่นเสริมสำหรับ Expedition",
   "Which rule counts?": "กฎที่มีผล",
-  "When a tablet is improved": "เงื่อนไขปรับปรุงแผ่น",
+  "When a tablet is improved": "เงื่อนไขการใช้ Exalted Orb กับแผ่น",
   "For both flasks": "ยาทั้งสองขวด",
   "Keep drinking in fights": "ดื่มต่อเนื่องขณะต่อสู้",
   "When": "เงื่อนไข",
@@ -380,8 +380,8 @@
   "Which waystones are used?": "เลือกหินเปิดแผนที่",
   "Your own rules": "กฎที่กำหนดเอง",
   "Best for": "เน้นม็อด",
-  "Never without a tablet": "ต้องมีแผ่นเสริมเสมอ",
-  "Improve them with currency": "ใช้เงินปรับปรุงแผ่น",
+  "Never without a tablet": "ต้องมีอย่างน้อย 1 แผ่น",
+  "Improve them with currency": "ใช้ไอเทมคราฟต์แผ่น",
   "Use Regal Orbs": "ใช้ Regal Orb",
   "Enter side areas": "เข้าพื้นที่ย่อย",
   "Leave empty logbooks": "ออกจาก Logbook เมื่อไม่มีอะไรเหลือ",
@@ -467,5 +467,5 @@
   "Rolls whenever a roll is ready": "กลิ้งทันทีที่พร้อม",
   "On maps without a Ritual": "ในแผนที่ที่ไม่มี Ritual",
   "Tablets with these mods go first": "เลือกแผ่นที่มีม็อดนี้ก่อน",
-  "Off = also runs maps when they are used up": "ปิดเพื่อไปต่อเมื่อแผ่นหมด"
+  "Off = also runs maps when they are used up": "ปิดเพื่อเล่นต่อเมื่อแผ่นหมด"
 }

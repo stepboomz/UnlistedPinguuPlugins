@@ -55,6 +55,15 @@ local function resolve(label)
     if not enabled or type(label) ~= "string" or label == "" then return nil end
     local row = lookup(label)
     if row then return {label} end
+    -- Tablet rule tiles prepend the active goal to a translated summary.
+    if label:find(": ", 1, true) then
+        for _, prefix in ipairs({"In use now: ", "Your goal: ", "Also in use: "}) do
+            if label:sub(1, #prefix) == prefix then
+                local summary = label:sub(#prefix + 1)
+                if lookup(summary) then return {prefix, summary} end
+            end
+        end
+    end
     return home(label) or status(label)
 end
 
