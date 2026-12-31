@@ -1243,6 +1243,11 @@ local function run_fight(task, ctx)
         return "running", "closing in"
     end
     if fighting then
+        local sp = ctx.bot.by_id.specials
+        if bossish and not dormant and not hidden and not no_damage and sp and sp.ballista_position
+            and ctx.allows(sp) and sp.ballista_position(ctx, id, p, reach, task.key) then
+            return "running", "fighting near the ballista"
+        end
         Move.circle(ctx, p, reach * 0.7)
         return "running", "fighting"
     end

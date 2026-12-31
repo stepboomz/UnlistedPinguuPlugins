@@ -42,8 +42,7 @@ local WALK = {
 }
 
 local FORCE_FIELD = "BossForceFieldDoor"
-local BALLISTA = "PrisonerBossArenaBallistaButton"
-local KNEEL_BOSSES = { "PrisonerMonsterBoss", "PrisonerBoss/PrisonerBoss" }
+local Ballista = require("bot.ballista")
 
 local SIM_CHOICES = { "None", "Escalating Threats", "Apex Predators", "Pure Emotions" }
 local SIM_SHARDS = {
@@ -115,17 +114,7 @@ local AREAS = {
     MapUniqueMerchant03_Raft = "NamelessSeer",
 }
 
-local function boss_kneeling()
-    for _, pattern in ipairs(KNEEL_BOSSES) do
-        for _, e in ipairs(core.object_manager.get_entities({ kind = "monster", path_contains = pattern, max_distance = 200 }) or {}) do
-            if e:is_alive() then
-                local ok, sm = pcall(e.get_state_machine, e)
-                if ok and type(sm) == "table" and sm.kneeling == 1 then return true end
-            end
-        end
-    end
-    return false
-end
+M.ballista_position = Ballista.position
 
 local st = { at = -math.huge, list = {}, used = {}, sends = {}, fields = {} }
 local forge = { seen = false, wait_until = nil, triggered = false, limit = 6800 }
@@ -136,6 +125,7 @@ local seer = { done = false, tries = 0 }
 M.keep_on_resume = true
 
 function M.on_area()
+    Ballista.reset()
     st = { at = -math.huge, list = {}, used = {}, sends = {}, fields = {} }
     forge = { seen = false, wait_until = nil, triggered = false, limit = 6800 }
     logbook = { start = nil, chunks = nil, done = false }
@@ -1886,25 +1876,6 @@ local function scan(ctx)
     if not okN then ctx.log_once("quest npcs", "Bot: quest NPC scan error: " .. tostring(errN)) end
     local okM, errM = pcall(map_scripts, ctx, out)
     if not okM then ctx.log_once("map scripts", "Bot: map script error: " .. tostring(errM)) end
-    if boss_kneeling() then
-        local best, bd = nil, math.huge
-        for _, e in ipairs(core.object_manager.get_entities({ path_contains = BALLISTA, max_distance = 200 }) or {}) do
-            local p = e:get_position()
-            local d = p and Move.dist(ctx.pos, p) or math.huge
-            if e:is_targetable() ~= false and d < bd then best, bd = e, d end
-        end
-        local p = best and best:get_position()
-        if p then
-            out[#out + 1] = { id = best:get_id(), x = p.x, y = p.y, kind = "interact", label = "Fire the ballista (boss is kneeling)", ballista = true }
-        end
-    else
-        for id in pairs(st.sends) do
-            if type(id) == "number" and st.ballista_ids and st.ballista_ids[id] then
-                st.sends[id] = nil
-                st.used[id] = nil
-            end
-        end
-    end
     for _, e in ipairs(core.object_manager.get_entities({ max_distance = RANGE }) or {}) do
         local id = e:get_id()
         local path = tostring(e:get_path() or "")
@@ -1964,15 +1935,9 @@ function M.propose(ctx, out)
         st.at = ctx.now
         local ok, list = pcall(scan, ctx)
         st.list = ok and list or {}
-        st.list_has_ballista = nil
-        for _, t in ipairs(st.list) do
-            if t.ballista then st.list_has_ballista = true end
-        end
         if not ok then ctx.log_once("scan specials", "Bot: specials scan failed: " .. tostring(list)) end
     end
-    if ctx.now - st.at >= 150 and st.list_has_ballista ~= nil then
-        st.at = -math.huge
-    end
+    Ballista.propose(ctx, out)
     if st.talk and ctx.now - st.talk.at < 60000 then
         local okD, d = pcall(core.npc.get_dialog)
         if okD and type(d) == "table" or core.game_ui.is_open("reward") == true then
@@ -1984,16 +1949,12 @@ function M.propose(ctx, out)
         end
     end
     for _, t in ipairs(st.list) do
-        if t.ballista then
-            st.ballista_ids = st.ballista_ids or {}
-            st.ballista_ids[t.id] = true
-        end
         if t.seal or not st.used[t.id] then
             out[#out + 1] = {
                 key = "special:" .. tostring(t.id), kind = t.kind, label = t.label, entity_id = type(t.id) == "number" and t.id or nil,
                 cell = { x = t.x, y = t.y }, data = t,
-                score = (t.ballista and 1000000) or (t.urgent and 50000) or (t.fallback and 1) or 150 * ctx.priority("specials") * (t.mult or 1),
-                interrupt = t.ballista or t.urgent or nil,
+                score = (t.urgent and 50000) or (t.fallback and 1) or 150 * ctx.priority("specials") * (t.mult or 1),
+                interrupt = t.urgent or nil,
                 repeatable = t.kind == "interact" or t.live or t.recheck or nil,
             }
         end
@@ -2113,7 +2074,7 @@ function M.run(task, ctx)
         return "done", "no longer needed"
     end
     if t.talk and dialog_step(ctx, t.choice) then return "running", "talking" end
-    if t.ballista and not boss_kneeling() then return "done", "the boss stood up" end
+    if t.ballista then return Ballista.run(task, ctx) end
     local e = core.object_manager.get_entity(t.id)
     if not e or e:is_targetable() ~= true then
         local sent = (st.sends[t.id] or 0) > 0

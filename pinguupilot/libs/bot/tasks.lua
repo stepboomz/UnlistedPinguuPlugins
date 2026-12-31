@@ -294,6 +294,8 @@ local function note_lap(cur, best, now)
 end
 
 local function holding(cur, best, now)
+    -- A kneel is shorter than the usual anti-oscillation hold.
+    if type(best.data) == "table" and best.data.ballista and cur.kind == "fight" and cur.entity_id == best.data.boss then return false end
     if best.label == "Kill mob (nearby)" then return false end
     local l = laps[cur.key]
     return l ~= nil and l.hold ~= nil and now < l.hold
