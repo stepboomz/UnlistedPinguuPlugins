@@ -687,11 +687,34 @@ local function run_pit(task, ctx)
     return "done", "no objectives"
 end
 
+-- The leave prompt pauses the game, so normal task execution cannot answer it.
+function M.confirm_exit(task, now)
+    if not task or task.module ~= M or task.kind ~= "abyss_exit" then return false end
+    local request = task.state and task.state.depths_exit
+    if not request or now < request.at or now - request.at > 10000 then return false end
+    local area = core.object_manager.get_current_area()
+    if zone_of(area) ~= "depths" or area:get_id() ~= request.area then return false end
+    local q = core.game_ui.get_confirmation()
+    if not q or q.kind ~= "confirmation" or not q.yes or not q.no
+        or q.message ~= "Are you sure you want to leave the area?" then return false end
+    if request.sent or now < request.next_try then return true end
+    if request.tries >= 3 then return false end
+    request.tries += 1
+    request.next_try = now + 1000
+    local ok, why = core.game_ui.answer_confirmation(true, { direct = true })
+    request.sent = ok == true
+    core.log("Bot: Abyssal Depths exit confirmation: " .. (ok and "sent" or tostring(why)))
+    return true
+end
+
 local function run_exit(task, ctx)
     local portal = ctx.act.own_portal(ctx.me, 60)
     if portal then
         local res, why = ctx.act.interact(ctx, portal, "abyss_exit_portal")
         if res == "fail" then return "running", "portal: " .. tostring(why) end
+        if res == "sent" and zone_of(ctx.area) == "depths" then
+            task.state.depths_exit = { at = ctx.now, area = ctx.area:get_id(), tries = 0, next_try = ctx.now }
+        end
         return "running", "taking the portal (" .. tostring(res) .. ")"
     end
     ctx.act.open_portal(ctx.now, ctx.cfg.movement and ctx.cfg.movement.portal_key)

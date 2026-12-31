@@ -2077,6 +2077,15 @@ function Bot.tick(now)
     end
     if not input.game_paused then Bot.paused_since = nil end
     if input.game_paused then Bot.paused_since = Bot.paused_since or now end
+    local abyss = Bot.by_id.abyss
+    if input.game_paused and abyss and abyss.confirm_exit and Tasks.current and Tasks.current.kind == "abyss_exit" then
+        local ok, handled = pcall(abyss.confirm_exit, Tasks.current, now)
+        if ok and handled then
+            Bot.status = "Leaving the Abyss zone"
+            return
+        end
+        if not ok then log_once("abyss confirmation", "Bot: Abyss confirmation error: " .. tostring(handled)) end
+    end
     local ph = Bot.by_id.playerhideout
     local story = Bot.story_on() and Bot.by_id.story
     local shopping = input.game_paused and now - Bot.paused_since < 40000
