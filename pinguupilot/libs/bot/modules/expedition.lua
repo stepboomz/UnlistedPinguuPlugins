@@ -858,26 +858,42 @@ local function chain_frontier(list)
     for _, x in ipairs(list) do
         local ok, a = pcall(x.entity.get_animation, x.entity)
         local name = ok and type(a) == "table" and a.name or nil
-        if name and tostring(name):find("^activate_") then return x end
+        if name and tostring(name):find("^activate_") and (states_of(x.entity).activated or 0) == 0 then return x end
     end
     for _, x in ipairs(list) do
         if states_of(x.entity).activated == 0 then return x end
     end
-    return list[1]
+    for _, x in ipairs(list) do
+        if states_of(x.entity).activated == nil then return x end
+    end
 end
 
+local HOLD_RADIUS = 25
 local CHAIN_KEY = "exped_chain"
+
+local Sweep = {}
+
+function Sweep.instance(ctx)
+    local ok, id = pcall(ctx.area.get_instance_id, ctx.area)
+    if ok and id then return tostring(id) end
+end
 
 local function chain_save(ctx, c)
     local first = c.cells[1]
-    pcall(core.storage.set, CHAIN_KEY, { area = ctx.area:get_id(), x = first.x, y = first.y, n = #c.cells, i = c.i })
+    local mask = {}
+    for i in ipairs(c.cells) do mask[i] = c.done[i] and "1" or "0" end
+    pcall(core.storage.set, CHAIN_KEY, { area = ctx.area:get_id(), x = first.x, y = first.y, n = #c.cells,
+        i = c.i, instance = Sweep.instance(ctx), mask = table.concat(mask), fired = st.fired[c.idx] == true, cells = c.cells })
 end
 
-local function chain_start(ctx, idx, cells, i)
+local function chain_start(ctx, idx, cells, i, mask)
     if #cells == 0 then return nil end
     local copy = {}
     for k, p in ipairs(cells) do copy[k] = { x = p.x, y = p.y } end
-    local c = { cells = copy, i = i, fails = 0 }
+    local c = { cells = copy, i = i, idx = idx, fails = 0, done = {}, visits = {} }
+    for k in ipairs(copy) do
+        c.done[k] = (mask and mask:sub(k,k) == "1") or (not mask and k < i)
+    end
     st.chain[idx] = c
     chain_save(ctx, c)
     return c
@@ -893,6 +909,84 @@ local function chain_live(s, cell)
     return false
 end
 
+function Sweep.matches(ctx, v, cells)
+    if v.instance and v.instance ~= Sweep.instance(ctx) then return false end
+    if type(v.i) ~= "number" or v.i % 1 ~= 0 or v.i < 1 or v.i > #cells + 1 then return false end
+    if not v.mask then return true end -- legacy sequential checkpoint
+    if type(v.mask) ~= "string" or #v.mask ~= #cells or type(v.cells) ~= "table" then return false end
+    for i, p in ipairs(cells) do
+        local saved = v.cells[i]
+        if type(saved) ~= "table" or saved.x ~= p.x or saved.y ~= p.y then return false end
+    end
+    return true
+end
+
+-- Preserve the physical fuse order up to the first live charge. Among spent
+-- charges choose the nearest unchecked one, keeping a small margin to avoid jitter.
+function Sweep.select(ctx, s, c)
+    local best, bd = #c.cells + 1, math.huge
+    for i, p in ipairs(c.cells) do
+        if not c.done[i] then
+            if chain_live(s, p) then
+                if bd == math.huge then best = i end
+                break
+            end
+            local d = dist(ctx.pos, p) - (i == c.i and 6 or 0)
+            if d < bd then best, bd = i, d end
+        end
+    end
+    if best == c.i then return false end
+    c.i, c.hold, c.fails, c.near_live, c.live_since = best, nil, 0, nil, nil
+    st.orbit = nil
+    return true
+end
+
+function Sweep.wait(ctx, s, cell, radius)
+    local wait = (tonumber(ctx.mcfg(M.id).chain_wait) or 3) * 1000
+    local busy, paid, spawning = false, false, false
+    for _, r in ipairs(s.remnants) do
+        if dist(r.pos, cell) <= radius then
+            if r.state == 3 or r.state == 4 then spawning = true end
+            if r.state == 5 and not (st.running and st.running[r.id] and st.running[r.id].ignored)
+                or r.state == 6 and r.targetable then busy = true end
+            if (r.state == 7 or r.state == 8) and dist(ctx.pos, r.pos) <= HOLD_RADIUS then paid = true end
+        end
+    end
+    return spawning and wait * 3 or wait, busy, paid
+end
+
+-- Refresh runs even while the scheduler is fighting, looting or taking a rune.
+-- Passing through alone is insufficient: observe the full spawn window locally.
+function Sweep.observe(ctx, s, c, radius, monsters)
+    local changed = false
+    for i, p in ipairs(c.cells) do
+        if c.done[i] then continue end
+        if chain_live(s, p) then
+            c.visits[i] = nil
+            break
+        end
+        local v = c.visits[i]
+        local wait, busy, paid = Sweep.wait(ctx, s, p, radius)
+        if dist(ctx.pos, p) > (paid and math.max(radius, HOLD_RADIUS) or HOLD_RADIUS) then
+            c.visits[i] = nil
+            continue
+        end
+        if not v or ctx.now - v.last > 1500 then
+            v = { at = ctx.now }
+            c.visits[i] = v
+        end
+        v.last = ctx.now
+        for _, m in ipairs(monsters) do
+            if dist(m.pos, p) <= radius and alive(m.entity) and targetable(m.entity) then busy = true break end
+        end
+        if not busy and ctx.now - v.at >= wait then
+            c.done[i], changed = true, true
+            core.log(string.format("Bot: Expedition verified explosion %d/%d nearby (%s)", i, #c.cells, paid and "reward taken" or "area clear"))
+        end
+    end
+    if Sweep.select(ctx, s, c) or changed then chain_save(ctx, c) end
+end
+
 local function chain_of(ctx, s, exc)
     local c = st.chain[exc.index]
     if c then return c end
@@ -901,11 +995,11 @@ local function chain_of(ctx, s, exc)
     if not st.chain_checked[exc.index] then
         st.chain_checked[exc.index] = true
         local ok, v = pcall(core.storage.get, CHAIN_KEY)
-        if ok and type(v) == "table" and v.area == ctx.area:get_id() and v.n == #cells and v.x == cells[1].x and v.y == cells[1].y then
+        if ok and type(v) == "table" and v.area == ctx.area:get_id() and v.n == #cells and v.x == cells[1].x and v.y == cells[1].y and Sweep.matches(ctx, v, cells) then
             -- The first checkpoint is saved before the detonator is pressed.
-            if v.i > 1 then st.fired[exc.index] = true end
+            if v.fired or (not v.mask and v.i > 1) then st.fired[exc.index] = true end
             core.log("Bot: Expedition chain resumed at explosion " .. tostring(v.i) .. " of " .. #cells)
-            return chain_start(ctx, exc.index, cells, v.i)
+            return chain_start(ctx, exc.index, cells, v.i, v.mask)
         end
     end
     if not st.fired[exc.index] then return nil end
@@ -1511,6 +1605,12 @@ local function refresh(ctx)
             end
         elseif not primary and awaiting(ctx, x) then
             resumed = resumed or { pos = x.det, exc = x }
+        end
+    end
+    for idx in pairs(st.records) do
+        local c = chain_pending(idx)
+        if c and st.fired[idx] and not st.skipped[idx] then
+            Sweep.observe(ctx, s, c, explosion_range(ctx), scan(ctx).monsters)
         end
     end
     if resumed then primary = resumed end
@@ -2316,7 +2416,6 @@ local function finish_cleanup(idx, members)
 end
 
 local ORBIT_RADIUS = 10
-local HOLD_RADIUS = 25
 
 local function orbit(ctx, task, center, label)
     local o = st.orbit
@@ -2342,9 +2441,9 @@ local function orbit(ctx, task, center, label)
 end
 ATTACK.orbit = orbit
 
-local function chain_advance(ctx, c)
-    c.i = c.i + 1
-    c.hold, c.fails, c.near_live, c.live_since = nil, 0, nil, nil
+local function chain_advance(ctx, s, c)
+    c.done[c.i] = true
+    Sweep.select(ctx, s, c)
     chain_save(ctx, c)
 end
 
@@ -2352,8 +2451,9 @@ local function follow_chain(ctx, task, s, c)
     local cell = c.cells[c.i]
     local d = dist(ctx.pos, cell)
     local tag = c.i .. "/" .. #c.cells
+    local live = chain_live(s, cell)
+    if live or d > HOLD_RADIUS then c.hold = nil end
     if not c.hold then
-        local live = chain_live(s, cell)
         local near = live and CHAIN_STANDOFF or HOLD_RADIUS - 8
         if d > near + 6 then
             local target = live and approach_point(ctx, cell, CHAIN_STANDOFF) or cell
@@ -2361,7 +2461,7 @@ local function follow_chain(ctx, task, s, c)
             if res == "fail" then
                 c.fails = c.fails + 1
                 core.log("Bot: Expedition way to explosion " .. tag .. " failed (" .. tostring(note) .. "), try " .. c.fails)
-                if c.fails >= 4 then chain_advance(ctx, c) end
+                if c.fails >= 4 then chain_advance(ctx, s, c) end
             end
             return "running", "Going to explosion " .. tag
         end
@@ -2380,18 +2480,13 @@ local function follow_chain(ctx, task, s, c)
             end
             return orbit(ctx, task, c.near_live, "Waiting for explosion " .. tag)
         end
-        c.hold = { at = ctx.now }
+        local visit = c.visits[c.i]
+        c.hold = { at = visit and visit.at or ctx.now }
     end
-    local wait = (tonumber(ctx.mcfg(M.id).chain_wait) or 3) * 1000
-    for _, r in ipairs(s.remnants) do
-        if (r.state == 3 or r.state == 4) and dist(r.pos, cell) <= explosion_range(ctx) then
-            wait = wait * 3
-            break
-        end
-    end
-    if ctx.now - c.hold.at < wait then return orbit(ctx, task, cell, "Holding explosion " .. tag) end
+    local wait, busy = Sweep.wait(ctx, s, cell, explosion_range(ctx))
+    if busy or ctx.now - c.hold.at < wait then return "running", "Holding explosion " .. tag end
     core.log(string.format("Bot: Expedition explosion %s cleared after %.1f s", tag, (ctx.now - c.hold.at) / 1000))
-    chain_advance(ctx, c)
+    chain_advance(ctx, s, c)
     return "running", "Explosion " .. tag .. " done"
 end
 
