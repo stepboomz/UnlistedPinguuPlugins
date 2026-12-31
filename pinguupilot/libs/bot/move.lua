@@ -1070,6 +1070,7 @@ function Move.blink_landing(pos, toward)
 end
 
 local function blink_along(ctx, pos, stuck_now)
+    if ctx.abyss_departure then return false end
     if not path or #path == 0 or ctx.now - blink_look < BLINK_LOOK_MS or ctx.now - (Move.roll_at or -math.huge) < BLINK_GAP_MS then return false end
     blink_look = ctx.now
     local hop = Blink.ready()
@@ -1549,6 +1550,7 @@ local function dodge_skill(now)
 end
 
 function Move.roll(ctx, cell, gap, quiet, keep)
+    if ctx.abyss_departure then return false end
     local now = ctx.now
     if now - (Move.roll_at or -math.huge) < (gap or ROLL_GAP_MS) then return false end
     local hop = not keep and Blink.ready()

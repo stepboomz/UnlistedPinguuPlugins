@@ -430,6 +430,27 @@ local function explored(ctx, cell)
     return okE and v == true
 end
 
+local function exit_task(ctx)
+    return { module = M, key = "abyss_exit", kind = "abyss_exit", label = "Leaving the Abyss zone",
+        cell = { x = ctx.pos.x, y = ctx.pos.y }, collect = true, repeatable = true, score = 20 }
+end
+
+function M.exiting(ctx)
+    return st.departure ~= nil and zone_of(ctx.area) == "depths" and st.departure.area == ctx.area:get_id()
+end
+
+-- Apply after route filtering too: cached tasks from other modules may still point away.
+function M.exit_tasks(ctx, list)
+    local keep = {}
+    for _, t in ipairs(list) do
+        if (t.kind == "loot" or t.kind == "fight") and t.cell and Move.dist(ctx.pos, t.cell) <= 14 then
+            keep[#keep + 1] = t
+        end
+    end
+    keep[#keep + 1] = exit_task(ctx)
+    return keep
+end
+
 local function propose_zone(ctx, out, mc, zone)
     local z = st.zone
     update_zone(ctx, zone)
@@ -537,11 +558,13 @@ local function propose_zone(ctx, out, mc, zone)
     end
     local wait = (zone == "boss" and not z.boss_killed) or (zone == "depths" and not z.final_open_at)
     z.last_action = z.last_action or ctx.now
-    if wait and ctx.now - z.last_action < EXIT_GRACE_MS then
+    -- A single empty scan can mean the minimap is still building.
+    local grace = zone == "depths" and explore and (2 * SEARCH_EVERY_MS + 250) or EXIT_GRACE_MS
+    if (wait or (zone == "depths" and explore)) and ctx.now - z.last_action < grace then
         add(out, { key = "abyss_idle", kind = "abyss_wait", label = "Idling before exit", cell = { x = ctx.pos.x, y = ctx.pos.y }, collect = true, repeatable = true, score = 20 })
         return
     end
-    add(out, { key = "abyss_exit", kind = "abyss_exit", label = "Leaving the Abyss zone", cell = { x = ctx.pos.x, y = ctx.pos.y }, collect = true, repeatable = true, score = 20 })
+    add(out, exit_task(ctx))
 end
 
 function M.before_boss(ctx)
@@ -551,6 +574,7 @@ function M.before_boss(ctx)
 end
 
 local function propose(ctx, out)
+    if M.exiting(ctx) then add(out, exit_task(ctx)) return end
     local mc = ctx.mcfg(M.id)
     local zone = zone_of(ctx.area)
     local pits = false
@@ -766,13 +790,23 @@ function M.depths_clear(ctx)
 end
 
 function M.cancel_exit()
-    st.exit_request = nil
+    st.exit_request, st.departure = nil, nil
+end
+
+local function commit_exit(ctx)
+    if not st.departure then
+        st.departure = { area = ctx.area:get_id(), attempts = 0 }
+        st.search = nil
+        core.log("Bot: Abyss exit locked, waiting for portal")
+    end
+    return st.departure
 end
 
 -- A fallback portal has no current task. Arm only on an actual bot interaction,
 -- independently of scheduler changes, and clear the request on area reset.
 function M.portal_result(ctx, result)
     if result == "sent" and zone_of(ctx.area) == "depths" then
+        commit_exit(ctx)
         st.exit_request = { at = ctx.now, area = ctx.area:get_id(), tries = 0, next_try = ctx.now }
     end
 end
@@ -780,7 +814,7 @@ end
 function M.confirm_exit(now)
     local request = st.exit_request
     if not request then return false end
-    if now < request.at or now - request.at > 10000 then M.cancel_exit() return false end
+    if now < request.at or now - request.at > 10000 then st.exit_request = nil return false end
     local area = core.object_manager.get_current_area()
     if zone_of(area) ~= "depths" or area:get_id() ~= request.area then M.cancel_exit() return false end
     local q = core.game_ui.get_confirmation()
@@ -800,22 +834,32 @@ function M.confirm_exit(now)
     return true
 end
 
-local function run_exit(task, ctx)
-    local portal = ctx.act.own_portal(ctx.me, 60)
+function M.run_exit(ctx)
+    local depths = M.in_depths(ctx)
+    ctx.abyss_departure = depths
+    local portal = ctx.act.own_portal(ctx.me, M.exiting(ctx) and 100 or 60)
     if portal then
         local res, why = ctx.act.interact(ctx, portal, "abyss_exit_portal")
         if res == "fail" then return "running", "portal: " .. tostring(why) end
         M.portal_result(ctx, res)
         return "running", "taking the portal (" .. tostring(res) .. ")"
     end
-    ctx.act.open_portal(ctx.now, ctx.cfg.movement and ctx.cfg.movement.portal_key)
+    local d = st.departure
+    if depths and d and d.retry and ctx.now < d.retry then return "running", "waiting for portal" end
+    if depths then Move.stop_moving() end
+    local sent = ctx.act.open_portal(ctx.now, ctx.cfg.movement and ctx.cfg.movement.portal_key)
+    if depths and sent then
+        d = commit_exit(ctx)
+        d.attempts += 1
+        d.retry = ctx.now + math.min(20000, 6000 * d.attempts)
+    end
     return "running", "opening a portal"
 end
 
 function M.run(task, ctx)
     local k = task.kind
     if k == "abyss_pit" then return run_pit(task, ctx) end
-    if k == "abyss_exit" then return run_exit(task, ctx) end
+    if k == "abyss_exit" then return M.run_exit(ctx) end
     if k == "abyss_wait" then return "running", "waiting" end
     if k == "abyss_move" then
         local near = task.data and task.data.near or 10

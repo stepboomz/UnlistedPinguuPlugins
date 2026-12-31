@@ -1621,7 +1621,12 @@ local function exit_map(ctx, reason)
     -- Returning from the Depths must not finalize the parent map or lose its pits.
     local abyss = Bot.by_id.abyss
     local returning = Bot.map.sub and reason == "nothing left" and abyss and abyss.in_depths(ctx)
-    if not Bot.map.resume and not returning then finish_map(reason) end
+    if returning then
+        local _, note = abyss.run_exit(ctx)
+        Bot.status = "Leaving the Abyss zone: " .. tostring(note)
+        return
+    end
+    if not Bot.map.resume then finish_map(reason) end
     local portal = Act.own_portal(ctx.me, 60)
     if exit_state.portal_map ~= Bot.map then exit_state.portal_map, exit_state.portal_since = Bot.map, nil end
     if portal then exit_state.portal_since = exit_state.portal_since or ctx.now end
@@ -1733,7 +1738,10 @@ local function map_tick(ctx)
     local okD, errD = pcall(Bot.mark_decoys, ctx)
     if not okD then log_once("decoys", "Bot: dummies not readable: " .. tostring(errD)) end
     if not ctx.dodged and dodge(ctx) then return end
-    if unstuck(ctx) then return end
+    local abyss = Bot.by_id.abyss
+    local exiting = abyss and abyss.exiting(ctx)
+    ctx.abyss_departure = exiting
+    if not exiting and unstuck(ctx) then return end
     local reason = want_exit(ctx)
     if not Bot.running then return end
     if reason and Bot.by_id.device and Bot.by_id.device.hold_exit and Bot.by_id.device.hold_exit(reason) then
@@ -1745,7 +1753,10 @@ local function map_tick(ctx)
     Objectives.update(ctx, Bot.map, Store.module("device").strategy)
     local loot_waiting = false
     local list = Tasks.collect(Bot.modules, ctx, reason == "map done")
-    local abyss = Bot.by_id.abyss
+    if exiting then
+        list = abyss.exit_tasks(ctx, list)
+        Tasks.proposals = list
+    end
     if reason == "map done" and abyss and Bot.allows(abyss) and abyss.hold_exit(ctx) then
         reason = nil
     end

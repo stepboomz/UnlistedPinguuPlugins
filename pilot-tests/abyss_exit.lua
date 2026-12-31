@@ -2,7 +2,7 @@
 local function require(name)
     if name=="snapshot" then return {threats=function()return {} end} end
     if name=="bot.store" then return {module=function()return {} end} end
-    if name=="bot.move" then return {dist=function()return 0 end} end
+    if name=="bot.move" then return {dist=function(a,b)return math.abs(a.x-b.x) end,stop_moving=function()end} end
     return {}
 end
 local areaId, response, presses = "Abyss_Depths3", {sent=true}, 0
@@ -93,8 +93,50 @@ local out={}
 abyss.propose(ctx,out)
 assert(out[1].cell.x==775 and out[1].cell.y==374 and out[1].data.search)
 ctx.tasks.blacklist[out[1].key]=true
+ctx.now=31200
+out={}
+abyss.propose(ctx,out)
+assert(out[1].kind=="abyss_wait")
 ctx.now=34000
 out={}
 abyss.propose(ctx,out)
 assert(out[1].kind=="abyss_exit")
+-- Flotsam: a frontier appears again between the portal cast and its spawn.
+local attempts,available,used=0,false,0
+ctx.cfg={}
+ctx.act.own_portal=function()if available then return {} end end
+ctx.act.open_portal=function()attempts+=1 return attempts>1 end
+ctx.act.interact=function()used+=1 return "sent" end
+abyss.run(t,ctx)
+assert(not abyss.exiting(ctx))
+ctx.now=38000
+abyss.run(t,ctx)
+assert(abyss.exiting(ctx))
+ctx.tasks.blacklist={}
+ctx.now=40000
+out={}
+abyss.propose(ctx,out)
+assert(#out==1 and out[1].kind=="abyss_exit")
+local nearby={kind="loot",cell={x=15,y=20}}
+local fight={kind="fight",cell={x=17,y=20}}
+local list=abyss.exit_tasks(ctx,{{kind="abyss_move"},{kind="explore"},nearby,fight,{kind="loot",cell={x=70,y=10}}})
+assert(#list==3 and list[1]==nearby and list[2]==fight and list[3].kind=="abyss_exit")
+abyss.run(t,ctx)
+assert(attempts==2)
+ctx.now=44000
+abyss.run(t,ctx)
+assert(attempts==3)
+ctx.now=51000
+abyss.run(t,ctx)
+assert(attempts==3)
+available=true
+ctx.now=56100
+abyss.run(t,ctx)
+assert(attempts==3 and used==1)
+check(56200,true,6)
+abyss.on_area(area)
+assert(not abyss.exiting(ctx))
+out={}
+abyss.propose(ctx,out)
+assert(out[1].kind=="abyss_move")
 return presses
