@@ -153,6 +153,7 @@ end
 local Dashboard = require("bot.dashboard")
 Bot.loot_watch = require("bot.loot_watch")
 Bot.abyss_trip = require("bot.abyss_trip")
+Bot.stall = require("bot.stall")
 
 function Bot.event(text)
     Dashboard.write(Bot.map, "event", text)
@@ -1587,7 +1588,7 @@ local function exit_map(ctx, reason)
     local fast = ctx.cfg.clearing.objectives_only == true
     local stale = ctx.now - hold.hp_at > (fast and 1500 or 8000) or ctx.now - hold.since > (fast and 6000 or 45000)
     hold.gave_up = hold.gave_up or stale
-    if not urgent and not Bot.map.boss_departing and not hold.gave_up and (Bot.pilot.target_id() or enemies_near(CLEAR_BEFORE_PORTAL) > 0) then
+    if not urgent and not Bot.map.boss_departing and not Bot.map.stall_exit and not hold.gave_up and (Bot.pilot.target_id() or enemies_near(CLEAR_BEFORE_PORTAL) > 0) then
         local sum = 0
         for _, r in ipairs(require("snapshot").threats({ range = CLEAR_BEFORE_PORTAL, limit = 20 }) or {}) do
             sum = sum + (tonumber(r.health_percent) or 100)
@@ -1761,6 +1762,10 @@ local function map_tick(ctx)
     if not okD then log_once("decoys", "Bot: dummies not readable: " .. tostring(errD)) end
     if not ctx.dodged and dodge(ctx) then return end
     local abyss = Bot.by_id.abyss
+    if Bot.map.stall_exit and not Bot.map.sub then
+        exit_map(ctx, Bot.map.stall_exit)
+        return
+    end
     if Bot.map.boss_departing and not Bot.map.sub then
         exit_map(ctx, "map done")
         return
@@ -2092,6 +2097,8 @@ function Bot.stop(reason)
         Store.touch()
     end
     Bot.running = false
+    Bot.stall.reset()
+    if Bot.map then Bot.map.stall_exit = nil end
     if Bot.by_id.abyss then Bot.by_id.abyss.cancel_exit() end
     Bot.stopped_at = core.get_update_time()
     Bot.abyss_trip.save(Bot.map, Bot.stopped_at, true)
@@ -2152,6 +2159,7 @@ function Bot.tick(now)
     end
     if poll_relog(now) then return end
     local input = core.input.get_state()
+    if input.game_paused or input.paused or not input.game_focused and not Store.cfg().movement.background then Bot.stall.reset() end
     if not input.game_focused and not Store.cfg().movement.background then
         Bot.status = "paused: game not in focus"
         return
@@ -2247,6 +2255,28 @@ function Bot.tick(now)
             return
         end
     end
+    if Bot.phase == "map" and Bot.map and not Bot.map_new and not Bot.story_on() and area_kind(area) == "map" then
+        local m = Bot.map
+        if not m.stall_exit then
+            local ok, reason = pcall(Bot.stall.poll, ctx, ritual_running, stat)
+            if not ok then
+                log_once("stall", "Bot: stall monitor error: " .. tostring(reason))
+            elseif reason then
+                m.stall_exit = reason
+                Move.stop_moving()
+                Bot.event("returning home: " .. reason)
+            end
+        end
+        if m.stall_exit then
+            if abyss and abyss.in_depths(ctx) then
+                local _, note = abyss.run_exit(ctx)
+                Bot.status = "Leaving the Abyss zone: " .. tostring(note)
+            else
+                exit_map(ctx, m.stall_exit)
+            end
+            return
+        end
+    end
     if Bot.phase == "map" then
         survive.sense(ctx)
         if Bot.dodge_first(ctx) then return end
@@ -2278,6 +2308,7 @@ function Bot.tick(now)
 end
 
 function Bot.area_change(area)
+    Bot.stall.reset()
     Bot.loot_watch.reset()
     Circle.reset()
     Immune.on_area()
@@ -2391,34 +2422,6 @@ local function keep_running(now)
     Bot.event("started by itself (continuous run)")
 end
 
-local wander = { rows = {}, at = -math.huge, logged = -math.huge }
-
-local function wander_watch(now)
-    if not Bot.running or Bot.phase ~= "map" then
-        wander.rows = {}
-        return
-    end
-    if now - wander.at < 1000 then return end
-    wander.at = now
-    local me = core.object_manager.get_local_player()
-    local p = me and me:get_position()
-    if not p then return end
-    local rows = wander.rows
-    rows[#rows + 1] = { x = p.x, y = p.y }
-    if #rows > 45 then table.remove(rows, 1) end
-    if #rows < 45 or now - wander.logged < 45000 then return end
-    local walked, x1, x2, y1, y2 = 0, math.huge, -math.huge, math.huge, -math.huge
-    for i, r in ipairs(rows) do
-        if i > 1 then walked = walked + Move.dist(rows[i - 1], r) end
-        x1, x2, y1, y2 = math.min(x1, r.x), math.max(x2, r.x), math.min(y1, r.y), math.max(y2, r.y)
-    end
-    local size = math.max(x2 - x1, y2 - y1)
-    if size < 25 or (walked > size * 6 and size < 300) then
-        wander.logged = now
-        core.log(string.format("Bot: wandering check: walked %.0f cells in 45 s inside %.0f cells at %.0f,%.0f, status %s", walked, size, p.x, p.y, tostring(Bot.status)))
-    end
-end
-
 function Bot.poll_remote(now)
     if now - remote.at < 500 then return end
     remote.at = now
@@ -2502,7 +2505,6 @@ function Bot.poll_remote(now)
     end
     local exm = Bot.by_id.exchange
     if exm and exm.scan_tick then exm.scan_tick() end
-    pcall(wander_watch, now)
     if remote.arm and Bot.running and Bot.map and not Bot.map.finished then
         remote.arm = false
         Bot.stop_after_map = true
