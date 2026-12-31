@@ -1310,6 +1310,12 @@ local function tower_inv()
     return "Tower1"
 end
 
+local function snapshot_device(ctx)
+    local stone = waystone_row(ctx)
+    local tablets = core.inventory.get_items(tower_inv(), { details = true })
+    require("bot.dashboard").device(st.node.name, stone, tablets, Items)
+end
+
 local function tablet_choices(ctx, mc, slots, with_stash)
     local stash_list, unloaded = {}, {}
     local tabs = tablet_tab_names(mc)
@@ -1854,6 +1860,7 @@ function M.run(ctx)
             return "running", "opening " .. tostring(st.node.name)
         end
         M.sync_node(st.node)
+        if in_device > 0 then pcall(snapshot_device, ctx) end
         local r, why = core.endgame.activate_map(st.node.id, {})
         if r then
             st.note = nil
@@ -1930,6 +1937,7 @@ function M.run(ctx)
             if timed_out(ctx) then return retry(ctx, "the map did not open") end
             if ctx.act.every("device_activate", 1500, ctx.now) then
                 M.sync_node(st.node)
+                pcall(snapshot_device, ctx)
                 local r, why = core.endgame.activate_node(st.node.id)
                 if r then
                     st.activated_at = ctx.now

@@ -149,7 +149,10 @@ local function log_once(key, text)
     end
 end
 
+local Dashboard = require("bot.dashboard")
+
 function Bot.event(text)
+    Dashboard.write(Bot.map, "event", text)
     table.insert(Bot.events, 1, { at = os.time(), text = text })
     while #Bot.events > 40 do table.remove(Bot.events) end
     core.log("Bot: " .. text)
@@ -865,6 +868,7 @@ local function start_map(area, now)
         rare_kills = 0, loot = 0, value = 0, value_ex = 0, deaths = 0, exit_reason = nil, entered_at = os.time(),
     }
     Bot.map.story = Bot.story_on()
+    Dashboard.enter(Bot.map)
     Bot.event("entered " .. tostring(Bot.map.name))
     Bot.relog_failed = nil
     local okN, name = pcall(function() return core.object_manager.get_local_player():get_name() end)
@@ -2046,12 +2050,14 @@ local status_log = { text = nil, at = -math.huge }
 local function log_status(now)
     if Bot.running and Bot.status ~= status_log.text and now - status_log.at > 1000 then
         status_log.text, status_log.at = Bot.status, now
+        Dashboard.write(Bot.map, "status", Bot.status, Move.status)
         core.log("Bot status: " .. tostring(Bot.status) .. " | move: " .. tostring(Move.status))
     end
 end
 
 function Bot.tick(now)
     log_status(now)
+    Dashboard.tick(Bot, now)
     Store.flush()
     Move.mouse_fallback = Store.cfg().movement.mouse_fallback == true
     Move.avoid_danger = Store.cfg().evade.enabled == true
@@ -2261,6 +2267,7 @@ function Bot.on_entity_added(e)
 end
 
 function Bot.note_loot(item)
+    Dashboard.write(Bot.map, "loot", item.name, item.stack, item.value_ex, item.value)
     for _, total in ipairs({ Bot.session, Bot.map }) do
         total.loot += 1
         total.value += item.value

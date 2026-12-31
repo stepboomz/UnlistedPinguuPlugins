@@ -34,6 +34,8 @@ function Stats.add_map(m)
         name = tostring(m.name), seconds = seconds, kills = m.kills, rares = m.rare_kills, loot = m.loot,
         value = math.floor((m.value or 0) * 100) / 100, deaths = m.deaths, reason = m.exit_reason, at = os.time(),
     }
+    row.entered_at, row.value_ex = m.entered_at, m.value_ex
+    if m.abyss then row.pits, row.closed = m.abyss.total, m.abyss.closed end
     table.insert(data.maps, 1, row)
     while #data.maps > KEEP do table.remove(data.maps) end
     local t = data.total
