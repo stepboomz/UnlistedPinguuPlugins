@@ -77,6 +77,7 @@ local function next_break(cfg, now)
 end
 
 function Stats.session_start(cfg, now)
+    brk.started = now
     brk.next_at = next_break(cfg, now)
     brk.until_at = nil
 end
@@ -95,8 +96,18 @@ function Stats.break_left(now)
 end
 
 function Stats.break_done(cfg, now)
-    brk.until_at = nil
-    brk.next_at = next_break(cfg, now)
+    Stats.session_start(cfg, now)
+end
+
+function Stats.update_breaks(cfg, now, previous)
+    local b = cfg.breaks
+    if not b.enabled then
+        brk.until_at, brk.next_at = nil, nil
+    elseif not previous.enabled then
+        Stats.session_start(cfg, now)
+    elseif not brk.until_at and (previous.play_minutes ~= b.play_minutes or previous.jitter ~= b.jitter) then
+        brk.next_at = next_break(cfg, brk.started or now)
+    end
 end
 
 function Stats.next_break_in(now)

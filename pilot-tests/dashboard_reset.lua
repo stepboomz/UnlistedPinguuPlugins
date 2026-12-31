@@ -3,7 +3,7 @@ local saved,now,request,feed={config="keep"},10000,nil,{}
 local core={get_update_time=function()return now end,storage={
     get=function(k)return saved[k]end,
     set=function(k,v)saved[k]=v return true end,
-    read_export=function()return request end,
+    read_export=function(file)if file=="pilot-reset.txt" then return request end end,
     append_export=function(_,line)table.insert(feed,line)return true end,
 }}
 local stats=(function()
@@ -12,6 +12,10 @@ end)()
 local totals=(function()
 -- HUD
 end)()
+local function require(name)
+    assert(name=="bot.store")
+    return {profile_name=function()return "Default" end,cfg=function()return {breaks={enabled=false}} end}
+end
 local dashboard=(function()
 -- MODULE
 end)()
@@ -29,7 +33,7 @@ dashboard.tick(bot,now)
 assert(saved.pilot_dashboard_reset==request and saved.config=="keep" and stats.data().total.deaths==0)
 assert(bot.session.maps==0 and #bot.pickups==0 and #bot.events==0)
 assert(m.started==1000 and m.kills==7 and stats.view(m).kills==0)
-assert(feed[2]:find(":"..request))
+assert(feed[#feed]:find(":"..request))
 now+=40000
 m.kills+=2
 bot.session.maps=1

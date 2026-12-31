@@ -1963,6 +1963,7 @@ local function town_tick(ctx)
             return
         elseif Stats.break_due(ctx.cfg, ctx.now) then
             Bot.phase = "break"
+            Bot.last_break_time = os.time()
         end
     end
     if Bot.phase == "break" then
@@ -2114,6 +2115,7 @@ function Bot.stop(reason)
     if Bot.map then Bot.map.stall_exit = nil end
     if Bot.by_id.abyss then Bot.by_id.abyss.cancel_exit() end
     Bot.stopped_at = core.get_update_time()
+    Bot.last_stop_time = os.time()
     Bot.abyss_trip.save(Bot.map, Bot.stopped_at, true)
     Bot.hud_totals.stop(Bot.session, Bot.stopped_at)
     Bot.phase = "idle"

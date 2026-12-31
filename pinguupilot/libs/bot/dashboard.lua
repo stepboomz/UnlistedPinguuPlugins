@@ -37,12 +37,51 @@ function Dashboard.write(m, kind, ...)
     pcall(emit, m, kind, ...)
 end
 
+local function sync_breaks(bot, now)
+    local store = require("bot.store")
+    local profile = store.profile_name()
+    local cfg = store.cfg()
+    local b = cfg.breaks
+    local request = core.storage.read_export("pilot-breaks.txt")
+    if request then
+        local id, enabled, play, rest, jitter, target = request:match("^(%x+)\t([01])\t(%d+)\t(%d+)\t(%d+)\t([^\r\n\t]+)$")
+        play, rest, jitter = tonumber(play), tonumber(rest), tonumber(jitter)
+        if id and #id == 32 and id ~= b.web_id and target == profile and
+            play >= 10 and play <= 600 and rest >= 1 and rest <= 240 and jitter <= 50 then
+            local previous = table.clone(b)
+            b.enabled, b.play_minutes, b.break_minutes, b.jitter = enabled == "1", play, rest, jitter
+            if bot.running then bot.stats.update_breaks(cfg, now, previous) end
+            b.web_id = id
+            store.touch()
+            store.flush()
+        end
+    end
+    local phase, remaining = "stopped", 0
+    if bot.running then
+        phase = "disabled"
+        if b.enabled then
+            if bot.phase == "break" then
+                phase, remaining = "rest", bot.stats.break_left(now)
+            else
+                remaining = bot.stats.next_break_in(now) or 0
+                phase = remaining > 0 and "play" or "due"
+            end
+        end
+    end
+    Dashboard.write(nil, "breaks", profile, b.enabled and "1" or "0", b.play_minutes, b.break_minutes,
+        b.jitter, b.web_id, phase, math.max(0,math.ceil(remaining/1000)), bot.last_stop_time, bot.last_break_time)
+end
+
 function Dashboard.tick(bot, now)
     if now < next_at then return end
     next_at = now + 2000
     if core.storage.read_export then
         local ok, err = pcall(consume_reset, bot, now)
         if not ok and not warned then warned = true core.log("Dashboard reset failed: " .. tostring(err)) end
+        if bot.stats and bot.stats.update_breaks then
+            local synced, why = pcall(sync_breaks, bot, now)
+            if not synced and not warned then warned = true core.log("Dashboard breaks failed: " .. tostring(why)) end
+        end
     end
     local m = bot.running and bot.map or nil
     if m and m.stats_base then m = bot.stats.view(m) end
