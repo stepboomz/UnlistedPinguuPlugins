@@ -1893,17 +1893,103 @@ function ATTACK.recover(ctx, task, r)
     return "Recovering away from the rune"
 end
 
-local function clear_around(ctx, task, r)
+-- Nearest monster the bot can really go and hit within radius of the rune. The
+-- second result says why the others were left out.
+function ATTACK.around(ctx, r, radius)
     local best, bd = nil, math.huge
+    local n = { seen = 0, untargetable = 0, ignored = 0, far = 0, unreachable = 0 }
     for _, t in ipairs(require("snapshot").threats({ range = 250, limit = 60 }) or {}) do
-        if t.targetable ~= false and (t.health_percent == nil or t.health_percent > 0) and t.id and not ctx.bot.is_ignored(t.id) and not is_spirit(t.entity and path_of(t.entity)) then
+        if t.id and (t.health_percent == nil or t.health_percent > 0) and not is_spirit(t.entity and path_of(t.entity)) then
             local p = { x = t.x, y = t.y }
-            if dist(p, r.pos) <= CLEAR_RADIUS and reachable(ctx, p, 0) and t.distance < bd then best, bd = { id = t.id, pos = p }, t.distance end
+            n.seen += 1
+            if t.targetable == false then n.untargetable += 1
+            elseif ctx.bot.is_ignored(t.id) then n.ignored += 1
+            elseif dist(p, r.pos) > radius then n.far += 1
+            elseif not reachable(ctx, p, 0) then n.unreachable += 1
+            elseif t.distance < bd then best, bd = { id = t.id, pos = p }, t.distance end
         end
     end
-    if best then return fight(ctx, task, best, "Clearing mobs around expedition remnant") end
+    return best, n
+end
+
+ATTACK.hunt_after_ms, ATTACK.hunt_gap_ms, ATTACK.hunt_radius = 5000, 1500, 140
+
+-- Search points: where monsters of this rune were last seen, then two rings.
+function ATTACK.hunt_points(ctx, r, seen)
+    local out = {}
+    local live = snapshot(ctx).explosives
+    local function add(x, y)
+        local okC, c = pcall(core.nav.find_walkable_cell, math.floor(x), math.floor(y), 12, { reachable = true })
+        if not okC or not c or dist(c, r.pos) < 30 or dist(c, r.pos) > ATTACK.hunt_radius then return end
+        for _, o in ipairs(out) do if dist(o, c) < 30 then return end end
+        for _, x in ipairs(live) do
+            local a = states_of(x.entity).activated
+            if dist(x.pos, c) < CHAIN_STANDOFF and (a == nil or a == 0) then return end
+        end
+        out[#out + 1] = { x = c.x, y = c.y }
+    end
+    for i = #seen, math.max(1, #seen - 3), -1 do add(seen[i].x, seen[i].y) end
+    local base = math.atan2(ctx.pos.y - r.pos.y, ctx.pos.x - r.pos.x)
+    for _, ring in ipairs({ 65, 110 }) do
+        for k = 0, 5 do add(r.pos.x + math.cos(base + k * math.pi / 3) * ring, r.pos.y + math.sin(base + k * math.pi / 3) * ring) end
+    end
+    return out
+end
+
+-- A running rune whose monsters are elsewhere: go and look for them instead of
+-- pacing at the rune. One round only, then the idle limit decides.
+function ATTACK.hunt(ctx, task, r, best)
+    if r.state ~= 5 then return nil end
+    st.hunts = st.hunts or {}
+    local h = st.hunts[r.id]
+    if not h then
+        h = { seen = {}, last = ctx.now }
+        st.hunts[r.id] = h
+    end
+    if best then
+        local l = h.seen[#h.seen]
+        if not l or dist(l, best.pos) > 20 then h.seen[#h.seen + 1] = best.pos end
+        if #h.seen > 8 then table.remove(h.seen, 1) end
+        h.quiet_at, h.points, h.done, h.last = nil, nil, nil, ctx.now
+        return nil
+    end
+    -- Fighting or looting in between: the quiet time starts over, the round goes on.
+    if ctx.now - h.last > ATTACK.hunt_gap_ms then h.quiet_at = nil end
+    h.last = ctx.now
+    if not h.points and not h.quiet_at then
+        if dist(ctx.pos, r.pos) > 25 then return nil end
+        h.quiet_at = ctx.now
+    end
+    if h.done or (not h.points and ctx.now - h.quiet_at < ATTACK.hunt_after_ms) then return nil end
+    local far, n = ATTACK.around(ctx, r, ATTACK.hunt_radius)
+    if not h.points then
+        h.points, h.i = ATTACK.hunt_points(ctx, r, h.seen), 1
+        core.log(string.format("Bot: Expedition rune %s has no monsters nearby, searching %d spots (seen %d: untargetable %d, ignored %d, too far %d, unreachable %d)",
+            tostring(r.id), #h.points, n.seen, n.untargetable, n.ignored, n.far, n.unreachable))
+    end
+    if far then return fight(ctx, task, far, "Going to the monsters of the expedition remnant") end
+    local p = h.points[h.i]
+    if not p then
+        h.done = true
+        core.log("Bot: Expedition rune " .. tostring(r.id) .. " search finished, back to the rune")
+        return nil
+    end
+    if h.at_i ~= h.i then h.at_i, h.at = h.i, ctx.now end
+    local res = Move.to(ctx, p, task.key .. ":hunt:" .. r.id .. ":" .. h.i, { near = 12 })
+    if res == "arrived" or res == "fail" or dist(ctx.pos, p) <= 14 or ctx.now - h.at > 10000 then h.i += 1 end
+    return "running", string.format("Searching for the rune's monsters %d/%d", math.min(h.i, #h.points), #h.points)
+end
+
+local function clear_around(ctx, task, r)
+    local best = ATTACK.around(ctx, r, CLEAR_RADIUS)
+    if best then
+        ATTACK.hunt(ctx, task, r, best)
+        return fight(ctx, task, best, "Clearing mobs around expedition remnant")
+    end
     local away = ATTACK.recover(ctx, task, r)
     if away then return "running", away end
+    local res, label = ATTACK.hunt(ctx, task, r)
+    if res then return res, label end
     if dist(ctx.pos, r.pos) <= 25 then
         if ctx.cfg.clearing.back_forth then
             local cell = require("bot.circle").remnant_step(ctx.pos,r.pos,r.id,ctx.now)
@@ -2652,6 +2738,7 @@ function M.in_sublevel(ctx)
 end
 
 local RUNNING_IDLE_MS = 30000
+local RUNNING_LIMIT_MS = 90000
 
 local function running_remnant(ctx, remnants)
     st.running = st.running or {}
@@ -2665,8 +2752,15 @@ local function running_remnant(ctx, remnants)
                 core.log("Bot: Expedition rune " .. tostring(r.id) .. " is running, staying there until it is finished")
             end
             if not g.ignored then
-                if r.distance > 25 or blocking_mobs(r) > 0 then g.idle_at = nil else g.idle_at = g.idle_at or ctx.now end
-                if g.idle_at and ctx.now - g.idle_at > RUNNING_IDLE_MS then
+                -- Rolling or searching away from the rune must not restart the limit,
+                -- time spent fighting or looting elsewhere does.
+                if r.distance <= 25 then g.arrived = true end
+                if g.last and ctx.now - g.last > ATTACK.hunt_gap_ms then g.idle_at = nil end
+                g.last = ctx.now
+                if not g.arrived or ATTACK.around(ctx, r, CLEAR_RADIUS) then g.idle_at = nil else g.idle_at = g.idle_at or ctx.now end
+                local h = st.hunts and st.hunts[r.id]
+                local quiet = g.idle_at and ctx.now - g.idle_at or 0
+                if quiet > RUNNING_LIMIT_MS or (quiet > RUNNING_IDLE_MS and (not h or h.done)) then
                     g.ignored = true
                     core.log("Bot: Expedition rune " .. tostring(r.id) .. " does not continue, going on without it")
                 elseif reachable(ctx, r.pos, 8) and r.distance < bd then
