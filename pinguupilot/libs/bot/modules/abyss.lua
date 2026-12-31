@@ -777,7 +777,7 @@ function M.settings(mc, W)
     Parts.switches({
         { t = mc, key = "troves", label = "Open Abyssal Troves", icon = "package" },
         { t = mc, key = "explore", label = "Search for pits", icon = "search", detail = "Until the Abyss objective is done" },
-    })
+    }, { inline_detail = true })
     kit.reveal("abyss_troves", mc.troves == true, function() W.choice(mc, "trove_rarity", "Troves from", RARITY) end)
     kit.section("Abyssal Depths and bosses")
     Parts.switches({
@@ -786,7 +786,7 @@ function M.settings(mc, W)
         { t = mc, key = "enter_dark_domain", label = "Dark Domain boss", icon = "skull" },
         { t = mc, key = "enter_lightless_void", label = "Lightless Void boss", icon = "skull" },
         { t = mc, key = "zone_chests", label = "Open chests there", icon = "package" },
-    })
+    }, { inline_detail = true })
     kit.reveal("abyss_chests", mc.zone_chests == true, function() W.choice(mc, "zone_chest_rarity", "Chests from", RARITY) end)
 end
 

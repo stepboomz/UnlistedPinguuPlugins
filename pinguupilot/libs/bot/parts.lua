@@ -104,9 +104,9 @@ end
 
 local SWITCH_H = 36
 
-local function draw_switch(theme, item, on)
+local function draw_switch(theme, item, on, show_detail)
     local clicked = false
-    kit.canvas(nil, SWITCH_H, function(p)
+    kit.canvas(nil, show_detail and 52 or SWITCH_H, function(p)
         local w, h = p:size()
         local over, hit = p:hit(0, 0, w, h)
         clicked = hit
@@ -120,10 +120,14 @@ local function draw_switch(theme, item, on)
             p:icon(x, h / 2 - 8, icon, { size = 16, color = on and theme.accent or theme.muted })
             x = 36
         end
-        Thai.draw(p, x, h / 2 - 9, item.label, { size = 13, color = on and theme.text or theme.text2 }, w - x - 52)
+        local detail = show_detail and item.detail and Thai.has(item.detail)
+        if detail then
+            Thai.draw(p, x, 28, item.detail, { size = 11, color = theme.muted }, w - x - 52)
+        end
+        Thai.draw(p, x, detail and 6 or h / 2 - 9, item.label, { size = 13, color = on and theme.text or theme.text2 }, w - x - 52)
         D.switch(p, w - 44, h / 2 - 9, on, theme)
     end)
-    if clicked and item.detail then kit.tooltip(item.detail) end
+    if clicked and item.detail and not (show_detail and Thai.has(item.detail)) then kit.tooltip(item.detail) end
     return clicked
 end
 
@@ -136,7 +140,7 @@ function Parts.switches(list, opts)
     kit.grid(#list, function(i)
         local item = list[i]
         local on = item.t[item.key] == true
-        if draw_switch(theme, item, on) then
+        if draw_switch(theme, item, on, opts and opts.inline_detail and Thai.enabled()) then
             item.t[item.key] = not on
             Store.touch()
         end
