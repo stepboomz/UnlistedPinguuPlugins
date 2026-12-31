@@ -702,8 +702,8 @@ function M.confirm_exit(task, now)
     request.tries += 1
     request.next_try = now + 1000
     local ok, why = core.game_ui.answer_confirmation(true, { direct = true })
-    request.sent = ok == true
-    core.log("Bot: Abyssal Depths exit confirmation: " .. (ok and "sent" or tostring(why)))
+    request.sent = ok == true or (type(ok) == "table" and ok.sent == true)
+    core.log("Bot: Abyssal Depths exit confirmation: " .. (request.sent and "sent" or tostring(why)))
     return true
 end
 

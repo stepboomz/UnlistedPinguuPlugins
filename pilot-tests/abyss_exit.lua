@@ -1,6 +1,6 @@
 -- Inject modules/abyss.lua at MODULE. No game actions.
 local function require() return {} end
-local areaId, response, presses = "Abyss_Depths3", true, 0
+local areaId, response, presses = "Abyss_Depths3", {sent=true}, 0
 local area={get_id=function()return areaId end}
 local prompt="Are you sure you want to leave the area?"
 local q={kind="confirmation",yes={},no={},message=prompt}
