@@ -2243,6 +2243,10 @@ function on_teleport(at)
     bot_call("teleport", Bot.on_teleport, at)
 end
 
+function on_inventory_changed(inventory)
+    if inventory == "main" and Bot.running then Bot.scan_loot(core.get_update_time(), true) end
+end
+
 function on_entity_added(e)
     bot_call("added", Bot.on_entity_added, e)
 end

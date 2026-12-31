@@ -151,6 +151,7 @@ local function log_once(key, text)
 end
 
 local Dashboard = require("bot.dashboard")
+Bot.loot_watch = require("bot.loot_watch")
 
 function Bot.event(text)
     Dashboard.write(Bot.map, "event", text)
@@ -1733,6 +1734,7 @@ local function map_tick(ctx)
             start_map(ctx.area, ctx.now)
         end
     end
+    Bot.scan_loot(ctx.now, false)
     update_ignore(ctx.now)
     pcall(Move.update_door_links, ctx)
     local okD, errD = pcall(Bot.mark_decoys, ctx)
@@ -1973,6 +1975,7 @@ function Bot.start()
     if Bot.running then return end
     Trace.arm(0)
     configure_evade()
+    Bot.loot_watch.reset()
     Bot.running = true
     Bot.stop_after_map = false
     Bot.phase = "idle"
@@ -2227,6 +2230,7 @@ function Bot.tick(now)
 end
 
 function Bot.area_change(area)
+    Bot.loot_watch.reset()
     Circle.reset()
     Immune.on_area()
     local keep = Bot.map and Bot.map.resume and area and (area_kind(area) ~= "map" or area:get_id() == Bot.map.id)
@@ -2290,7 +2294,18 @@ function Bot.on_entity_added(e)
     end
 end
 
+function Bot.scan_loot(now, changed)
+    local ok, err = pcall(Bot.loot_watch.scan, Bot, now, changed)
+    if not ok then log_once("inventory loot", "Bot: inventory loot scan failed: " .. tostring(err)) end
+end
+
 function Bot.note_loot(item)
+    local fresh = Bot.loot_watch.confirm(Bot.map, item, core.get_update_time())
+    if fresh then Bot.record_loot(fresh) end
+    return fresh
+end
+
+function Bot.record_loot(item)
     Dashboard.write(Bot.map, "loot", item.name, item.stack, item.value_ex, item.value)
     for _, total in ipairs({ Bot.session, Bot.map }) do
         total.loot += 1

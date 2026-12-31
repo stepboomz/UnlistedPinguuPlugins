@@ -18,18 +18,17 @@ function Items.value(row)
     if not row then return nil end
     local key = row.id or row.name
     if not key then return nil end
+    local stack = tonumber(row.stack) or 1
     local key2 = tostring(key) .. "|" .. tostring(row.unique_name or "")
     local c = prices[key2]
-    if c and core.get_update_time() - c.at < 60000 then return c.value end
+    if c and core.get_update_time() - c.at < 60000 then return c.value and c.value * stack end
     local ok, p = pcall(core.economy.get_price, row)
     local value = nil
     if ok and type(p) == "table" then
         if p.divine then value = p.divine elseif p.chaos then value = p.chaos / 100 end
-        if value and (row.stack or 1) > 1 and p.total == nil then value = value * row.stack end
-        if p.total and p.divine and p.chaos and p.chaos > 0 then value = p.total * p.divine / p.chaos end
     end
     prices[key2] = { value = value, at = core.get_update_time() }
-    return value
+    return value and value * stack
 end
 
 local ex_prices = {}

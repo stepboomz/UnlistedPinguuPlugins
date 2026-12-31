@@ -410,7 +410,8 @@ local function picked_up(ctx, id)
     if not item then return end
     st.pending[id] = nil
     st.used[id] = true
-    ctx.bot.note_loot(item)
+    item = ctx.bot.note_loot(item)
+    if not item then return end
     core.log("Bot: picked up " .. (item.stack > 1 and (item.stack .. "x ") or "") .. item.name)
 end
 
@@ -442,9 +443,10 @@ local function run_item(task, ctx)
     if task.data and task.data.item and not fits(task.data.item) then return "fail", "does not fit" end
     task.state.tries = task.state.tries or 0
     local pick_opts = task.state.tries >= 4 and { near = 2, range = 6 } or nil
+    local observed = task.data and task.data.item and task.data.item.row
     local res, why = ctx.act.pickup(ctx, e, task.key, pick_opts)
     if res == "sent" then
-        local row = e:get_item()
+        local row = observed or e:get_item()
         st.pending = st.pending or {}
         st.pending[task.entity_id] = {
             name = tostring(task.data and task.data.name), stack = row and tonumber(row.stack) or 1, at = ctx.now,
