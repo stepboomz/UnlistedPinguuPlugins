@@ -1110,7 +1110,7 @@ function A.pick_cluster(mc, possible, nodes, tier)
     return best, best_node
 end
 
-local EF_HELP = { load_pending = load_pending, load_more = load_more, load_static = load_static, load_all = load_all, quest_ok = A.quest_ok }
+local EF_HELP = { load_pending = load_pending, load_more = load_more, load_static = load_static, load_all = load_all, quest_ok = A.quest_ok, sweep = sweep }
 
 local marks_swept = nil
 

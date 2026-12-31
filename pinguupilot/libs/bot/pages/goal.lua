@@ -143,8 +143,8 @@ end
 
 local function expedition_rows(dm)
     if not EF then return end
-    option(dm, "exp_mode", "Farm", EF.MODES, { "Logbooks", "Bosses" })
-    kit.reveal("exp_policy", dm.exp_mode ~= EF.MODES[2], function()
+    option(dm, "exp_mode", "Farm", EF.MODES, { "Logbooks", "Bosses", "Grand Expedition" })
+    kit.reveal("exp_policy", dm.exp_mode == EF.MODES[1], function()
         option(dm, "exp_subarea_policy", "Boss areas", EF.POLICIES, { "Always", "On the way", "Never" })
     end)
     W.toggle(dm, "exp_auto_quest", "Quest line first", "Until the ocean is open")
@@ -153,7 +153,9 @@ local function expedition_rows(dm)
         W.toggle(dm, "exp_sagas_optional", "Go on without a Saga", "Off = stops when one is missing")
     end)
     Parts.more("expedition", "Fine tuning", function()
-        W.toggle(dm, "exp_load_until_found", "Take the first target it finds", "Faster than loading the whole Atlas")
+        if dm.exp_mode ~= EF.MODES[3] then
+            W.toggle(dm, "exp_load_until_found", "Take the first target it finds", "Faster than loading the whole Atlas")
+        end
         W.toggle(dm, "exp_force_extend", "Extend the ocean next time", "Turns itself off again")
     end)
     if kit.running() then return end

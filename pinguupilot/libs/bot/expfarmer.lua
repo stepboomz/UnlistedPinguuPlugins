@@ -5,7 +5,7 @@ local EF = {}
 EF.NAME = "Expedition Farmer"
 EF.TEXT = "Progresses the Expedition quest line, then farms Expedition Logbook (or boss subarea) nodes: runs reachable targets, paths toward the closest one, expands the ocean with a logbook from the stash, or runs Ocean/Island maps to reveal one."
 EF.KINGSMARCH = "MapUberBoss_FallenStar"
-EF.MODES = { "Logbook Farming", "Expedition Boss Farming" }
+EF.MODES = { "Logbook Farming", "Expedition Boss Farming", "Grand Expedition" }
 EF.POLICIES = { "Actively Run", "Run If Needed", "Blacklist" }
 
 local QUEST = "EndgameLeagueExpedition"
@@ -208,16 +208,26 @@ end
 
 local function find_runnable(q, nodes, by_id, tier, blacklist)
     local frontier, werr = {}, nil
+    local best, distance
     for _, n in ipairs(nodes) do
         local s = st_of(n)
         local trav = s.traversable == true
         if trav and not s.in_progress and q.target(n) then
-            if tier_ok(n, tier) then return n, nil, n, 0 end
-            local need = tostring(math.max(1, tonumber(n.required_tier) or 1))
-            werr = werr or ("The waystone (T" .. tostring(tier) .. ") is below the tier the " .. q.what(n) .. " node '" .. area(n) .. "' needs (T" .. need .. "); stash a waystone of at least T" .. need .. " or check the waystone specs.")
+            if tier_ok(n, tier) then
+                if not q.origin then return n, nil, n, 0 end
+                local d = math.huge
+                if n.x and n.y and q.origin.x and q.origin.y then
+                    d = (n.x - q.origin.x)^2 + (n.y - q.origin.y)^2
+                end
+                if not best or d < distance then best, distance = n, d end
+            else
+                local need = tostring(math.max(1, tonumber(n.required_tier) or 1))
+                werr = werr or ("The waystone (T" .. tostring(tier) .. ") is below the tier the " .. q.what(n) .. " node '" .. area(n) .. "' needs (T" .. need .. "); stash a waystone of at least T" .. need .. " or check the waystone specs.")
+            end
         end
         if q.hop(n) and runnable(n, tier, blacklist) then frontier[#frontier + 1] = n end
     end
+    if best then return best, nil, best, 0 end
     local hop, target, weight = nearest(frontier, function(n) return q.target(n) and st_of(n).traversable ~= true end, q.hop, q.cost, by_id, blacklist)
     if hop then return hop, nil, target, weight end
     return nil, werr
@@ -238,11 +248,13 @@ end
 local function config(mc)
     return {
         boss = mc.exp_mode == EF.MODES[2],
-        policy = mc.exp_subarea_policy or EF.POLICIES[2],
+        grand = mc.exp_mode == EF.MODES[3],
+        policy = mc.exp_mode == EF.MODES[3] and EF.POLICIES[2] or mc.exp_subarea_policy or EF.POLICIES[2],
     }
 end
 
 local function is_target_node(n, cfg)
+    if cfg.grand then return not is_sub(n) and EF.is_grand(n) end
     if cfg.boss then return is_sub(n) end
     if is_main(n) then return true end
     return cfg.policy == EF.POLICIES[1] and is_sub(n)
@@ -270,6 +282,7 @@ local function is_ocean_map(n, tier)
 end
 
 local function target_label(n, cfg)
+    if cfg.grand then return "Grand Expedition" end
     if cfg.boss or is_sub(n) then return "Expedition subarea" end
     return "Expedition Logbook"
 end
@@ -418,14 +431,26 @@ local function farming(mc, nodes, by_id, tier, blacklist, now, H)
     if mc.exp_force_extend == true then return ocean(false, "Expedition Farmer: extending the ocean (forced)") end
     local q = {
         target = function(n)
+            if cfg.grand and (st_of(n).in_progress or (not st_of(n).traversable and not tier_ok(n, tier))) then return false end
             return is_target_node(n, cfg) and not st_of(n).completed and not blacklist[n.id] and unlock_ok(n, H)
         end,
         hop = function(n) return is_path_hop(n, cfg, tier, blacklist) and unlock_ok(n, H) end,
         cost = cost_fn(mc),
         what = function(n) return target_label(n, cfg) end,
     }
+    if cfg.grand then
+        -- Compare the full Atlas before spending a map on a connecting node.
+        if H.sweep(nodes, now) then return nil, "Grand Expedition: loading more Atlas nodes", "wait" end
+        local ok, here = pcall(core.endgame.get_current_node)
+        q.origin = ok and type(here) == "table" and (by_id[here.id] or here) or {}
+        q.cost = function() return 1 end
+        q.hop = function(n)
+            return not st_of(n).in_progress and not st_of(n).completed and
+                is_path_hop(n, cfg, tier, blacklist) and unlock_ok(n, H)
+        end
+    end
     local node, werr, target = find_runnable(q, nodes, by_id, tier, blacklist)
-    if (node == nil or mc.exp_load_until_found == false) and loading(H, nodes, now) then
+    if not cfg.grand and (node == nil or mc.exp_load_until_found == false) and loading(H, nodes, now) then
         return nil, "Expedition Farmer: loading more Atlas nodes", "wait"
     end
     if node then return result(node, target, target and target_label(target, cfg) or "Expedition") end
