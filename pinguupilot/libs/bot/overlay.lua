@@ -291,7 +291,7 @@ local function draw_loot(p, theme, now)
 end
 
 local function notice()
-    if Bot.stop_after_map then return "Stops after this map" end
+    if Bot.stop_after_map or Bot.stop_reason then return "Stops after this map" end
     local loot = Bot.by_id.loot
     if loot and Bot.map and loot.inventory_full() then return "The inventory is full" end
     if Move.native_why then return "The game refuses movement: " .. clean(Move.native_why) end

@@ -1,5 +1,6 @@
 -- Inject modules/expedition.lua without return M. No live inputs.
 local sent,released,fired,stops,moves=0,0,0,0,0
+local reason
 local plugin={id="expedition-helper",enabled=true,loaded=true}
 local input={game_focused=true}
 local placing,refuse=true,false
@@ -21,7 +22,8 @@ local exc={index=1,max=2,left=2,current=true,deployed={},entity=det,det=pos}
 local snap={exc={exc},markers={},remnants={}}
 local ctx={now=0,pos={x=50,y=50},mcfg=function()return {helper_f5=true}end,
     area={get_id=function()return "Map"end,get_instance_id=function()return 123 end},
-    bot={stop=function()stops+=1 end},act={interact=function(_,e)assert(e==det) fired+=1 return "running" end}}
+    bot={stop=function()error('stops in the middle of a map')end,
+    stop_home=function(why)stops+=1 reason=why end,cancel_stop=function(why)assert(why==reason) reason=nil end},act={interact=function(_,e)assert(e==det) fired+=1 return "running" end}}
 local task={key="exped_placement:1",data={index=1}}
 local function tick(t)
     ctx.now=t
@@ -74,11 +76,11 @@ exc.deployed={pos}
 exc.left=1
 tick(15000)
 tick(76000)
-assert(stops==1 and fired==1 and sent==1)
+assert(stops==0 and fired==2 and sent==1,"half a chain is fired, not abandoned")
 M.on_area()
 plugin.enabled=false
 tick(77000)
-assert(stops==2 and sent==1)
+assert(stops==1 and sent==1 and st.skipped[1])
 M.on_area()
 exc.deployed,exc.left={},2
 plugin.enabled,placing=true,false
@@ -91,7 +93,7 @@ M.on_area()
 plugin.actor_lease=true
 tick(80000)
 tick(141000)
-assert(stops==3 and sent==2 and not M.helper_waiting(),"bounded wait without taking over Helper")
+assert(stops==2 and sent==2 and st.skipped[1] and not M.helper_waiting(),"bounded wait without taking over Helper")
 -- Helper ends its plan with explosives left over (the 18/20 Grazed Prairie run)
 local function chain(n,max)
     exc.max,exc.left,exc.deployed=max,max-n,{}
@@ -132,11 +134,40 @@ assert(fired>0 and sent==1 and stops==0)
 -- Helper is walking, the game is in the background, or the chain broke early
 begin(18,20) plugin.actor_lease=true
 span(500000,561000)
-assert(sent==0 and fired==0 and stops==1)
+assert(sent==0 and fired==0 and stops==1 and st.skipped[1] and not M.helper_waiting(),"Helper still owns movement: leave the site")
 begin(18,20) input.game_focused=false
 span(600000,661000)
-assert(sent==0 and fired==0 and stops==1)
+assert(sent==0 and fired>0 and stops==0,"fires the chain although the game is in the background")
 begin(3,15)
-span(700000,761000)
-assert(sent==0 and fired==0 and stops==1,"a broken chain is not a finished plan")
+span(700000,759000)
+assert(sent==0 and fired==0 and stops==0,"a broken chain is not a finished plan")
+span(759200,761000)
+assert(fired>0 and stops==1,"fires what is placed, then stops at home")
+span(761200,791000)
+assert(stops==2 and st.skipped[1] and not M.helper_waiting(),"a switch that does not answer is left")
+-- No explosives: leave the site, come back when the game is focused, at most twice
+begin(0,20) input.game_focused=false reason=nil
+local function gone(t)
+    span(t,t+61000,function()return st.skipped[1]end)
+    assert(st.skipped[1] and reason=="Expedition Helper F5 not sent: focus the game and close menus")
+    return ctx.now
+end
+local t=gone(800000)
+assert(stops==1)
+ctx.now=t+60000 Helper.retry(ctx)
+assert(st.skipped[1] and reason,"still in the background")
+input.game_focused=true
+ctx.now=t+61000 Helper.retry(ctx)
+assert(not st.skipped[1] and reason==nil,"focused: site is open and the stop is cancelled")
+span(t+61200,t+62000)
+assert(sent==1 and M.helper_waiting())
+begin(0,20)
+for i=1,3 do
+    input.game_focused=false
+    t=gone(900000+i*100000)
+    input.game_focused=true
+    ctx.now=t+6000 Helper.retry(ctx)
+    assert((st.skipped[1]==nil)==(i<3),"try "..i)
+end
+assert(reason and stops==3)
 return "Helper handoff OK, 18/20 fired after "..(at-200000)/1000 .." s"

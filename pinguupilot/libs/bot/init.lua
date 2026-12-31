@@ -1238,8 +1238,8 @@ local function story_exit(ctx)
     local story = Bot.by_id.story
     story.refresh(ctx.mcfg("story"))
     if Bot.map.deaths >= (ctx.mcfg("story").deaths or 10) then
-        Bot.stop("died " .. Bot.map.deaths .. " times in " .. tostring(Bot.map.name))
-        return nil
+        Bot.stop_home("died " .. Bot.map.deaths .. " times in " .. tostring(Bot.map.name))
+        return "too many deaths"
     end
     return story.need_town(ctx)
 end
@@ -1999,8 +1999,8 @@ local function town_tick(ctx)
         end
         if Bot.map then
             Bot.event("town run during " .. tostring(Bot.map.name))
-        elseif Bot.stop_after_map then
-            Bot.stop("scheduled stop")
+        elseif Bot.stop_after_map or Bot.stop_reason then
+            Bot.stop(Bot.stop_after_map and "scheduled stop" or Bot.stop_reason)
             return
         elseif Stats.break_due(ctx.cfg, ctx.now) then
             Bot.phase = "break"
@@ -2084,7 +2084,7 @@ function Bot.start()
     configure_evade()
     Bot.loot_watch.reset()
     Bot.running = true
-    Bot.stop_after_map = false
+    Bot.stop_after_map, Bot.stop_reason = false, nil
     Bot.phase = "idle"
     Bot.session.started = core.get_update_time()
     Stats.session_start(Store.cfg(), core.get_update_time())
@@ -2168,6 +2168,21 @@ function Bot.stop(reason)
     if Patterns then pcall(Patterns.clear) end
     pcall(Dangers.clear)
     Bot.event("stopped: " .. tostring(reason))
+end
+
+-- The bot's own reasons to stop never end a map halfway: finish it, go home, stop there.
+function Bot.stop_home(reason)
+    if not Bot.running then return end
+    if Bot.phase ~= "map" or not Bot.map then return Bot.stop(reason) end
+    if Bot.stop_reason then return end
+    Bot.stop_reason = tostring(reason)
+    Bot.event("stopping at home after this map: " .. Bot.stop_reason)
+end
+
+function Bot.cancel_stop(reason)
+    if not Bot.stop_reason or reason and Bot.stop_reason ~= reason then return end
+    Bot.stop_reason = nil
+    Bot.event("going on, no stop after this map")
 end
 
 function Bot.toggle()
@@ -2314,7 +2329,8 @@ function Bot.tick(now)
         local ok, note = pcall(expedition.helper_tick, ctx)
         if not Bot.running then return end
         if not ok then
-            Bot.stop("Expedition Helper: " .. tostring(note))
+            log_once("expedition helper", "Bot: Expedition Helper error: " .. tostring(note))
+            expedition.helper_failed(ctx, note)
             return
         end
         if note then
@@ -2512,6 +2528,7 @@ function Bot.poll_remote(now)
             if os.time() - (tonumber(r.at) or 0) < 60 and not Bot.running then
                 Bot.start()
                 Bot.stop_after_map = r.stop_after == true
+                Bot.stop_reason = type(r.stop_reason) == "string" and r.stop_reason or nil
                 Bot.event("resumed after a plugin reload")
             end
         end
@@ -2531,7 +2548,7 @@ function Bot.poll_remote(now)
                 Store.touch()
                 Bot.start()
                 remote.arm = false
-                Bot.stop_after_map = false
+                Bot.stop_after_map, Bot.stop_reason = false, nil
             elseif action == "stop" then
                 Bot.stop("harness")
             elseif action == "explan" then

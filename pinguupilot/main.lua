@@ -2879,6 +2879,6 @@ function on_unload(reason)
     end
     if reason == "reload" and Bot.running then
         if Bot.by_id.clear then pcall(Bot.by_id.clear.save_explored) end
-        pcall(core.storage.set, "bot_resume", { at = os.time(), stop_after = Bot.stop_after_map == true })
+        pcall(core.storage.set, "bot_resume", { at = os.time(), stop_after = Bot.stop_after_map == true, stop_reason = Bot.stop_reason })
     end
 end

@@ -927,7 +927,8 @@ function EF.want_exit(ctx)
                 reentered, reentered_map = EF.quest_state(), m.started
                 return "Kingsmarch: quest target not in this part, entering again"
             end
-            ctx.bot.stop("Expedition quest: the target of this step was not found in the Ruins of Kingsmarch (" .. tostring(s and (s.message or s.text) or "?") .. ")")
+            ctx.bot.stop_home("Expedition quest: the target of this step was not found in the Ruins of Kingsmarch (" .. tostring(s and (s.message or s.text) or "?") .. ")")
+            return "Kingsmarch: quest target not found"
         end
     end
     return nil

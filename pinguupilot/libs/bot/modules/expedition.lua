@@ -122,7 +122,7 @@ M.TARGET_NAMES[#M.TARGET_NAMES + 1] = ENCASED_NAME
 local function fresh()
     return {
         declined = {}, skipped = {}, fired = {}, class = {}, prog = {}, records = {}, closest = {}, reach = {},
-        det_pos = {}, missing = {}, scouted = {}, known = {},
+        det_pos = {}, missing = {}, scouted = {}, known = {}, dull = {}, later = {},
         plan = nil, snap = nil, snap_at = -math.huge, scan = nil, scan_at = -math.huge, tasks = {}, refresh_at = -math.huge,
         recipe_values = {}, counts = {}, visited = {}, view = nil, sends = {}, place = {}, rerolled = {}, chain = {}, chain_checked = {}, orbit = nil, sub = nil,
     }
@@ -622,6 +622,17 @@ local function modded(e, k, now)
     return k.mod
 end
 
+local function immune(e)
+    local ok, v = pcall(e.cannot_be_damaged, e)
+    return ok and v == true
+end
+
+-- Waited beside it long enough. It counts again as soon as it can be hurt.
+local function shelved(id, e)
+    local d = st.dull[id]
+    return d ~= nil and d.out == true and e ~= nil and immune(e)
+end
+
 local function scan(ctx)
     if st.scan and ctx.now - st.scan_at < SCAN_MS then return st.scan end
     local s = { actors = {}, encased = {}, monsters = {}, chests = {}, geodes = {} }
@@ -655,7 +666,7 @@ local function scan(ctx)
                     end
                 end
                 local okH, hostile = pcall(e.is_hostile, e)
-                if okH and hostile ~= false and (k.ours or (dist(ctx.pos, p) <= 200 and modded(e, k, ctx.now))) and not ctx.bot.is_ignored(id) and ao_of(e) ~= DAEMON_AO then
+                if okH and hostile ~= false and (k.ours or (dist(ctx.pos, p) <= 200 and modded(e, k, ctx.now))) and not ctx.bot.is_ignored(id) and ao_of(e) ~= DAEMON_AO and not shelved(id, e) then
                     s.monsters[#s.monsters + 1] = { id = id, entity = e, pos = p }
                 end
             end
@@ -1570,6 +1581,7 @@ local function refresh(ctx)
     for _, x in ipairs(s.exc) do
         if chain_pending(x.index) and not st.skipped[x.index] then chain_open = true end
     end
+    if mc.helper_f5 then Helper.retry(ctx) end
     -- Helper scouts the markers itself. Once a switch is reachable, do not
     -- keep sending Pilot to each marker before handing it over.
     local helper_site = false
@@ -1777,6 +1789,8 @@ local function logbook_empty(ctx)
     if #s.exc == 0 then return false end
     local sc = scan(ctx)
     if #sc.monsters > 0 or #sc.geodes > 0 then return false end
+    -- The site is all there is in a Logbook. Wait for F5 until the time limit.
+    for _, l in pairs(st.later) do if l.open then return false end end
     for _, c in ipairs(sc.chests) do
         local okT, t = pcall(c.entity.is_targetable, c.entity)
         if okT and t == true then return false end
@@ -1826,12 +1840,32 @@ function M.propose(ctx, out)
     end
 end
 
+local IMMUNE_WAIT_MS = 8000
+
 local function fight(ctx, task, m, label)
     local reach = math.max(4, ctx.pilot.reach() * 0.6)
     local res, why = Move.to(ctx, m.pos, task.key .. ":fight:" .. tostring(m.id), { near = reach, circle = true })
     if res == "fail" then
         ctx.bot.ignore(m.id)
         return "running", label .. " (unreachable: " .. tostring(why) .. ")"
+    end
+    -- A burrowed monster (The Brood Queen) is targetable but takes no damage and may
+    -- never come out. Without a limit the bot stands beside it until the stall exit.
+    local e = m.entity or core.object_manager.get_entity(m.id)
+    if not e or not immune(e) then
+        st.dull[m.id] = nil
+    elseif res == "arrived" or dist(ctx.pos, m.pos) <= reach + 8 then
+        local d = st.dull[m.id]
+        if not d or ctx.now - d.last > 2000 then
+            d = { since = ctx.now }
+            st.dull[m.id] = d
+        end
+        d.last = ctx.now
+        if not d.out and ctx.now - d.since >= IMMUNE_WAIT_MS then
+            d.out = true
+            st.scan_at, st.refresh_at = -math.huge, -math.huge
+            core.log("Bot: Expedition monster " .. tostring(m.id) .. " cannot be damaged for " .. IMMUNE_WAIT_MS / 1000 .. " s, going on without it")
+        end
     end
     return "running", label
 end
@@ -1941,7 +1975,7 @@ function ATTACK.around(ctx, r, radius)
             local p = { x = t.x, y = t.y }
             n.seen += 1
             if t.targetable == false then n.untargetable += 1
-            elseif ctx.bot.is_ignored(t.id) then n.ignored += 1
+            elseif ctx.bot.is_ignored(t.id) or shelved(t.id, t.entity) then n.ignored += 1
             elseif dist(p, r.pos) > radius then n.far += 1
             elseif not reachable(ctx, p, 0) then n.unreachable += 1
             elseif t.distance < bd then best, bd = { id = t.id, pos = p }, t.distance end
@@ -2391,6 +2425,42 @@ function Helper.plugin()
     end
 end
 
+function Helper.can_press(plugin)
+    local input = core.input.get_state()
+    return plugin ~= nil and not plugin.actor_lease and input.game_focused == true
+        and not (input.paused or input.game_paused or input.ui_open or input.ui_waits)
+end
+
+Helper.RETRY_MS, Helper.RETRIES = 5000, 2
+
+-- Leave this site, finish the rest of the map and stop at home. A site without any
+-- explosive is tried again when F5 can be sent, for example after the game is focused.
+function Helper.leave(ctx, index, reason, retry)
+    st.helper = nil
+    st.skipped[index] = true
+    st.refresh_at = -math.huge
+    local l = st.later[index] or { tries = 0 }
+    l.reason, l.at, l.open = reason, ctx.now, retry == true and l.tries < Helper.RETRIES
+    st.later[index] = l
+    core.log("Bot: Expedition site " .. tostring(index) .. " left: " .. reason)
+    ctx.bot.stop_home(reason)
+end
+
+function Helper.retry(ctx)
+    for index, l in pairs(st.later) do
+        if l.open and ctx.now - l.at >= Helper.RETRY_MS and Helper.can_press(Helper.plugin()) then
+            l.open, l.tries = false, l.tries + 1
+            st.skipped[index] = nil
+            core.log("Bot: Expedition site " .. tostring(index) .. " can be tried again")
+            ctx.bot.cancel_stop(l.reason)
+        end
+    end
+end
+
+function M.helper_failed(ctx, why)
+    if st.helper then Helper.leave(ctx, st.helper.index, "Expedition Helper: " .. tostring(why)) end
+end
+
 function Helper.start(task, ctx, exc, det_pos)
     local ps = place_state(exc.index)
     local count = #exc.deployed
@@ -2400,7 +2470,7 @@ function Helper.start(task, ctx, exc, det_pos)
     end
     local plugin = Helper.plugin()
     if not plugin then
-        ctx.bot.stop("Expedition Helper unavailable; enable it or turn off Helper F5")
+        Helper.leave(ctx, exc.index, "Expedition Helper unavailable; enable it or turn off Helper F5", count == 0)
         return "done", "Expedition Helper unavailable"
     end
     local state = core.league.expedition.get_state()
@@ -2416,15 +2486,14 @@ function Helper.start(task, ctx, exc, det_pos)
             end
             if ctx.now - ps.deferred_at >= 60000 then
                 ps.deferred_at = nil
-                ctx.bot.stop("Expedition Helper F5 not sent: " .. reason)
+                Helper.leave(ctx, exc.index, "Expedition Helper F5 not sent: " .. reason, true)
                 return "done", reason
             end
             return "running", "Expedition Helper: " .. reason
         end
         if exc.left ~= exc.max then return defer("waiting for consistent explosive count") end
         if plugin.actor_lease then return defer("Helper controls movement") end
-        local input = core.input.get_state()
-        if not input.game_focused or input.paused or input.game_paused or input.ui_open or input.ui_waits then
+        if not Helper.can_press(plugin) then
             return defer("focus the game and close menus")
         end
         if not ps.helper_ready then
@@ -2465,8 +2534,7 @@ function Helper.partial(ctx, h, exc, det)
     if asked then return ctx.now - math.max(asked, h.changed) >= Helper.ANSWER_MS end
     local quiet = ctx.now - h.changed
     if quiet < Helper.QUIET_MS or quiet + Helper.ANSWER_MS >= 58000 then return false end
-    local input = core.input.get_state()
-    if not input.game_focused or input.paused or input.game_paused or input.ui_open or input.ui_waits then return false end
+    if not Helper.can_press(plugin) then return false end
     if core.input.is_key_down(Helper.key) or not core.input.hold_key(Helper.key) then return false end
     Helper.release_at = ctx.now + 160
     h.asked[count] = ctx.now
@@ -2491,25 +2559,32 @@ function M.helper_tick(ctx)
     end
     if same and exc.max == h.max and #exc.deployed ~= h.count then
         if h.count == 0 then core.log("Bot: Expedition Helper first placement confirmed") end
-        h.count, h.changed = #exc.deployed, ctx.now
+        h.count, h.changed, h.gave_up = #exc.deployed, ctx.now, nil
     end
     local ready = same and targetable(det) and exc.max == h.max
     local partial = ready and Helper.partial(ctx, h, exc, det)
+    local plugin = Helper.plugin()
     if ctx.now - h.changed >= 60000 then
-        st.helper = nil
-        ctx.bot.stop("Expedition Helper: no progress for 60s, check F5 and placement")
-        return
+        local reason = "Expedition Helper: no progress for 60s, check F5 and placement"
+        local lease = plugin and plugin.actor_lease
+        if h.gave_up and ctx.now - h.gave_up >= 30000 or not h.gave_up and (not ready or h.count == 0 or lease) then
+            return Helper.leave(ctx, h.index, reason)
+        end
+        if not h.gave_up then
+            h.gave_up = ctx.now
+            core.log("Bot: Expedition Helper made no progress for 60 s, detonating the " .. h.count .. "/" .. h.max .. " placed explosives")
+            if h.count * 2 < h.max then ctx.bot.stop_home(reason) end
+        end
     end
     if h.count == 0 and ctx.now - h.changed >= 15000 then
         return "Expedition Helper: no explosives yet, check F5 and Helper status"
     end
-    if not ready or not partial and (exc.left ~= 0 or #exc.deployed ~= h.max) then
+    if not ready or not partial and not h.gave_up and (exc.left ~= 0 or #exc.deployed ~= h.max) then
         return "Expedition Helper: waiting for placement " .. h.count .. "/" .. h.max
     end
-    local plugin = Helper.plugin()
-    if ctx.now - h.changed < 3000 or not plugin or plugin.actor_lease then return "Expedition Helper: finishing rewards" end
+    if ctx.now - h.changed < 3000 or not h.gave_up and (not plugin or plugin.actor_lease) then return "Expedition Helper: finishing rewards" end
     local p = pos_of(det)
-    if not p or dist(ctx.pos,p) > 18 then return "Expedition Helper: waiting for return to detonator" end
+    if not p or dist(ctx.pos,p) > 18 and not h.gave_up then return "Expedition Helper: waiting for return to detonator" end
     local ps = place_state(h.index)
     if not ps.placement_done then
         begin_detonation(h.task, ctx, s, exc, members_of(ctx, s, footprint(ctx, s, p, exc)))
@@ -2538,6 +2613,7 @@ local function run_expedition(task, ctx)
     local det_pos = pos_of(det)
     if not det_pos or not targetable(det) then return "done", "detonator used" end
     if detonation_started(det) then return "done", "detonation started" end
+    if mc.helper_f5 and st.skipped[exc.index] then return "done", "site left" end
     if mc.helper_f5 then return Helper.start(task, ctx, exc, det_pos) end
     local ps = place_state(exc.index)
     local function use_detonator(suffix, label)

@@ -11,7 +11,7 @@ local function require(name)
     return {}
 end
 local core={log=function(t)logs[#logs+1]=t end,storage={set=function()end,get=function()end},
-    object_manager={get_entities=function()return {}end},
+    object_manager={get_entity=function()end,get_entities=function()return {}end},
     nav={is_reachable=function(p)return not (block and p.x==70) end,find_walkable_cell=function(x,y)return {x=x,y=y}end}}
 -- MODULE
 local pos={x=0,y=0}

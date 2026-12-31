@@ -48,8 +48,9 @@ local function run_button(theme)
         Thai.draw(p, 52, 33, on and "It is running" or "Key: " .. W.key_name(Store.cfg().hotkey), { size = 12, color = on and theme.text2 or faded(ink, 190) }, w - 60)
     end)
     if clicked then Bot.toggle() end
-    if Bot.running and Thai.button(Bot.stop_after_map and "Stops after this map" or "Stop after this map", { kind = Bot.stop_after_map and "primary" or "ghost", icon = W.icon("clock") }) then
-        Bot.stop_after_map = not Bot.stop_after_map
+    local ending = Bot.stop_after_map or Bot.stop_reason ~= nil
+    if Bot.running and Thai.button(ending and "Stops after this map" or "Stop after this map", { kind = ending and "primary" or "ghost", icon = W.icon("clock") }) then
+        Bot.stop_after_map, Bot.stop_reason = not ending, nil
     end
 end
 
