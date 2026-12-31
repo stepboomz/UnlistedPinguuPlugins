@@ -578,8 +578,19 @@ end
 
 local function apply_actions(ctx, mc, row, target_inv, actions, sig)
     local missing_tabs = nil
+    local failure
     for _, a in ipairs(actions) do
-        local key = tostring(sig) .. "|" .. a.key
+        local inv = type(target_inv) == "table" and target_inv.stash_tab or target_inv
+        local key = tostring(inv) .. "|" .. tostring(sig) .. "|" .. a.key
+        local attempt = sends[key] or { sent = 0, refused = 0 }
+        if attempt.at and ctx.now - attempt.at < 2000 then
+            return "wait", "checking result of " .. tostring(a.name)
+        end
+        if not stuck[key] and attempt.sent >= MAX_SENDS then
+            stuck[key] = "item unchanged after " .. MAX_SENDS .. " sends"
+            ctx.log_once("stuck " .. key, "Bot: " .. tostring(a.name) .. " on " .. tostring(row.name) .. ": " .. stuck[key])
+        end
+        failure = failure or stuck[key]
         if not stuck[key] then
             local cur, src, tab, unloaded = find_currency(ctx, mc, a.name or W.CUR[a.key])
             if cur then
@@ -589,17 +600,27 @@ local function apply_actions(ctx, mc, row, target_inv, actions, sig)
                 if ready == "need_stash" or ready == "wait" then return ready, why end
                 if ready == true then
                     if ctx.act.every("device_apply", 900, ctx.now) then
-                        sends[key] = (sends[key] or 0) + 1
-                        if sends[key] > MAX_SENDS then
-                            stuck[key] = true
-                            ctx.log_once("stuck " .. key, "Bot: " .. tostring(a.name) .. " did not change " .. tostring(row.name) .. ", giving up on it")
+                        -- The queued SDK call reserves a ticket until polled. This slow
+                        -- crafting path needs the send receipt even if the next tick
+                        -- chooses another item, so obtain it in this call.
+                        local r, w = core.inventory.apply(src, cur, target_inv, row)
+                        sends[key] = attempt
+                        if r and r.sent ~= false and r.sent ~= 0 then
+                            attempt.sent += 1
+                            attempt.refused = 0
+                            attempt.at = ctx.now
+                            st.at = ctx.now
                         else
-                            local r, w = core.inventory.apply(src, cur, target_inv, row, { queued = true })
-                            if not r then
-                                core.log("Bot: using " .. tostring(a.name) .. " refused: " .. tostring(w))
-                            else
-                                st.at = ctx.now
+                            attempt.refused += 1
+                            local reason = tostring(w or "not sent")
+                            local busy = reason == "busy" or reason == "queue_full"
+                            local limit = busy and 8 or MAX_SENDS
+                            if attempt.refused >= limit then
+                                stuck[key] = "send refused: " .. reason
+                                core.log("Bot: skipping " .. tostring(a.name) .. " on " .. tostring(row.name) .. ": " .. stuck[key])
+                                return nil, stuck[key]
                             end
+                            return "wait", "retrying " .. tostring(a.name) .. " (" .. reason .. ")"
                         end
                     end
                     return "wait", "using " .. tostring(a.name) .. (tab and (" from " .. tostring(tab)) or "")
@@ -614,7 +635,7 @@ local function apply_actions(ctx, mc, row, target_inv, actions, sig)
         local r, note = ensure_tabs(ctx, missing_tabs, "currency")
         if r then return "wait", note end
     end
-    return nil
+    return nil, failure
 end
 
 local function craftable(mc, tabs, global)
@@ -1359,7 +1380,8 @@ local function prepare_tablets(ctx, mc)
             local res, why = apply_actions(ctx, mc, c.candidate.row, "main", { c.action }, W.facts(c.candidate.row).sig)
             if res == "wait" then return "running", "rolling a tablet: " .. tostring(why) end
             if res == "need_stash" and not st.tablet_stash_done then return "stash" end
-            ctx.log_once("tablet unrolled " .. tostring(c.action.name), "Bot: no " .. tostring(c.action.name) .. " left, using the tablet for slot " .. tostring(slot.number) .. " as it is")
+            local reason = why or (res == "need_stash" and "stash unavailable") or "currency not found"
+            ctx.log_once("tablet unrolled " .. tostring(c.action.name) .. reason, "Bot: " .. tostring(c.action.name) .. ": " .. reason .. ", using the tablet for slot " .. tostring(slot.number) .. " as it is")
         end
     end
     local plan_src = {}
