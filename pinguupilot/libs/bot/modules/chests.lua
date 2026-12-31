@@ -15,9 +15,24 @@ local function animated_strongbox(e)
     return ok and type(ap) == "string" and ap:find("Strongbox", 1, true) ~= nil
 end
 
-local function in_range(e)
+local function interaction(e)
     local ok, ip = pcall(e.get_interaction_point, e, { radius = 12 })
-    return ok and type(ip) == "table" and ip.in_range == true
+    return ok and type(ip) == "table" and ip or {}
+end
+
+local noted = {}
+
+-- Behind a wall or a gate that is still closed. The game reports the range through the
+-- wall, so clicking never works. Asked again on every scan: the way may open later.
+local function walled(e, row, ip)
+    if ip.status ~= "unreachable" then return false end
+    local ok, way = pcall(core.nav.is_reachable, { x = math.floor(row.x), y = math.floor(row.y) }, 12, { links = true })
+    if not ok or way ~= false then return false end
+    if not noted[row.id] then
+        noted[row.id] = true
+        core.log(string.format("Bot: %s at %.0f,%.0f is behind a wall, leaving it until there is a way", tostring(e:get_path()), row.x, row.y))
+    end
+    return true
 end
 
 local function eligible(e, c)
@@ -36,6 +51,7 @@ return Pickup.module({
     text = "Opens unopened, unlocked chests of at least the chosen rarity (strongboxes and Abyssal Troves are left to their own modules).",
     priority = "chests", priority_label = "Chest", priority_default = 1.0,
     defaults = { enabled = true, min_rarity = "magic", league_any = true, radius = 70 },
+    on_area = function() noted = {} end,
     scan = function(ctx, mc)
         local out = {}
         local min = RANK[mc.min_rarity] or 2
@@ -52,7 +68,9 @@ return Pickup.module({
                         local row = Pickup.entity_row(e, "Open " .. tostring(c.name or "chest"), 100)
                         if row then
                             row.league = league
-                            if in_range(e) then
+                            local ip = interaction(e)
+                            row.closed = walled(e, row, ip)
+                            if ip.in_range == true and not row.closed then
                                 row.interrupt = true
                                 row.force = true
                                 row.base = 600

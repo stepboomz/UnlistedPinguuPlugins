@@ -49,10 +49,11 @@ check(not c.done[5],"brief pass does not count")
 ctx.pos=cell(400)
 tick(14000)
 tick(15000)
+check(not c.done[5],"time away does not count")
 tick(16000)
-check(not c.done[5],"restart wait on return")
+check(c.done[5],"time watched adds up")
 tick(17000)
-check(c.done[5] and c.i==4,"no trip to point three")
+check( c.i==4,"no trip to point three")
 ctx.pos=cell(300)
 s.remnants={{pos=cell(300),state=3}}
 for t=18000,26000,1000 do tick(t)end
@@ -70,6 +71,16 @@ check(chain_frontier({live})==live,"keep live explosive")
 st=fresh()
 c=chain_of(ctx,s,{index=0,deployed=cells})
 check(c and not chain_pending(0),"completed chain stays finished after reload")
+-- Grazed Prairie 2027-01-01: everything died from one spot, then every charge was visited again
+local spread={cell(5),cell(50),cell(95),cell(140)}
+c=chain_start(ctx,7,spread,1)
+s.remnants={}
+ctx.pos=cell(50)
+mob.pos=cell(90)
+for t=40000,46000,400 do tick(t,{mob})end
+check(c.done[1] and c.done[2] and not c.done[3],"a monster keeps only its own charge open")
+tick(46400)
+check(c.done[3] and not c.done[4] and c.i==4 and moves==0,"no second round, only the far one is left")
 ctx.area.get_instance_id=function()return 124 end
 st=fresh()
 check(not chain_of(ctx,s,{index=0,deployed=cells}),"do not reuse completed cells in another Port instance")

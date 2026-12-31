@@ -7,6 +7,7 @@ local RETRY_MS = 700
 local ENTITY_SHIFT = 3
 local DIRECT_RANGE = 25
 local NO_PROGRESS_MS = 5000
+local STANDING_MS = 12000
 local SETTLE_MS = 1000
 local CLOSE_AFTER_SENDS = 2
 
@@ -96,7 +97,15 @@ function Act.approach(ctx, entity, key, opts)
         }
     end
     approach.seen = ctx.now
+    if not approach.stood or Move.dist(approach.stood, ctx.pos) > 2 or ctx.pilot.casting() then
+        approach.stood = { x = ctx.pos.x, y = ctx.pos.y, at = ctx.now }
+    end
     local function walking()
+        -- The walkable ground ends too far away to click: without this it stands there for ever.
+        if d > DIRECT_RANGE and ctx.now - approach.stood.at > STANDING_MS then
+            approach.stood = nil
+            return "fail", string.format("no_way, the way ends %.0f cells before it", d)
+        end
         if d > DIRECT_RANGE or ctx.now - approach.at <= NO_PROGRESS_MS then return "moving" end
         approach.at = ctx.now
         core.log(string.format("Bot: no progress %.0f cells from %s (%s), interacting from here", d, tostring(entity:get_path()), tostring(Move.status)))

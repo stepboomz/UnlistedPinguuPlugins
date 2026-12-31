@@ -53,7 +53,7 @@ function Pickup.module(spec)
     function M.remembered()
         local n = 0
         for id in pairs(st.memory) do
-            if not st.used[id] then n += 1 end
+            if not st.used[id] and not st.memory[id].closed then n += 1 end
         end
         return n
     end
@@ -80,7 +80,7 @@ function Pickup.module(spec)
         end
         if st.busy then return end
         for id, t in pairs(st.memory) do
-            if not st.used[id] then
+            if not st.used[id] and not t.closed then
                 local far = Move.dist(ctx.pos, t)
                 local key = M.id .. ":" .. id
                 if far < NEAR_CELLS and Tasks.waiting[key] and not st.near[id] then

@@ -877,6 +877,11 @@ local function live_explosives(s, det_pos, exc, range)
     return ordered
 end
 
+-- A chest behind a wall or a closed gate counts again once there is a way to it.
+local function usable_chest(ctx, c)
+    return targetable(c.entity) and reachable(ctx, c.pos, 12)
+end
+
 local function chain_frontier(list)
     for _, x in ipairs(list) do
         local ok, a = pcall(x.entity.get_animation, x.entity)
@@ -894,6 +899,9 @@ end
 local GRAB_MIN_POOL = 0.4
 local pool_share = require("bot.act").pool_share
 local HOLD_RADIUS = 25
+-- Monsters rise when the charge goes off, not when the bot arrives, and they are
+-- visible from about 150 cells. One screen away is near enough to see that none are left.
+local WATCH_RADIUS = 60
 local CHAIN_KEY = "exped_chain"
 
 local Sweep = {}
@@ -1020,7 +1028,8 @@ function Sweep.wait(ctx, s, cell, radius)
 end
 
 -- Refresh runs even while the scheduler is fighting, looting or taking a rune.
--- Passing through alone is insufficient: observe the full spawn window locally.
+-- Passing through alone is insufficient: watch the full spawn window from one screen
+-- away. The time adds up, leaving for loot or a fight does not start it over.
 function Sweep.observe(ctx, s, c, radius, monsters)
     local changed = false
     for i, p in ipairs(c.cells) do
@@ -1031,19 +1040,17 @@ function Sweep.observe(ctx, s, c, radius, monsters)
         end
         local v = c.visits[i]
         local wait, busy, paid = Sweep.wait(ctx, s, p, radius)
-        if dist(ctx.pos, p) > (paid and math.max(radius, HOLD_RADIUS) or HOLD_RADIUS) then
-            c.visits[i] = nil
-            continue
-        end
-        if not v or ctx.now - v.last > 1500 then
-            v = { at = ctx.now }
+        if dist(ctx.pos, p) > math.max(WATCH_RADIUS, paid and radius or 0) then continue end
+        if not v then
+            v = { seen = 0, last = ctx.now }
             c.visits[i] = v
         end
+        if ctx.now - v.last <= 1500 then v.seen += ctx.now - v.last end
         v.last = ctx.now
         for _, m in ipairs(monsters) do
             if dist(m.pos, p) <= radius and alive(m.entity) and targetable(m.entity) then busy = true break end
         end
-        if not busy and ctx.now - v.at >= wait then
+        if not busy and v.seen >= wait then
             c.done[i], changed = true, true
             core.log(string.format("Bot: Expedition verified explosion %d/%d nearby (%s)", i, #c.cells, paid and "reward taken" or "area clear"))
         end
@@ -1513,7 +1520,7 @@ local function nearest_grab(ctx, s)
         if d <= bd and reachable(ctx, p, 8) then best, bd = { id = id, entity = e, pos = p, label = label }, d end
     end
     for _, c in ipairs(scan(ctx).chests) do
-        if targetable(c.entity) then consider(c.id, c.entity, c.pos, "Opening Expedition chest") end
+        if usable_chest(ctx, c) then consider(c.id, c.entity, c.pos, "Opening Expedition chest") end
     end
     for _, r in ipairs(s.remnants) do
         if r.targetable and r.state == 6 then consider(r.id, r.entity, r.pos, "Taking rune reward") end
@@ -1632,7 +1639,7 @@ local function refresh(ctx)
         end
     end
     for _, c in ipairs(scan(ctx).chests) do
-        if targetable(c.entity) then
+        if usable_chest(ctx, c) then
             out[#out + 1] = {
                 key = "exped_chest:" .. c.id, kind = "chest", label = "Expedition Chest", entity_id = c.id, cell = c.pos,
                 score = ctx.score(BASE, prio * 2),
@@ -1792,8 +1799,7 @@ local function logbook_empty(ctx)
     -- The site is all there is in a Logbook. Wait for F5 until the time limit.
     for _, l in pairs(st.later) do if l.open then return false end end
     for _, c in ipairs(sc.chests) do
-        local okT, t = pcall(c.entity.is_targetable, c.entity)
-        if okT and t == true then return false end
+        if usable_chest(ctx, c) then return false end
     end
     for _, d in ipairs(s.detonators) do
         if placeable_detonator(ctx, d) and (mc.helper_f5 or #(build_targets(ctx, s, d.pos, nil)) > 0) then return false end
@@ -2850,7 +2856,7 @@ local function follow_chain(ctx, task, s, c)
             return orbit(ctx, task, c.near_live, "Waiting for explosion " .. tag)
         end
         local visit = c.visits[c.i]
-        c.hold = { at = visit and visit.at or ctx.now }
+        c.hold = { at = ctx.now - (visit and visit.seen or 0) }
     end
     local wait, busy = Sweep.wait(ctx, s, cell, explosion_range(ctx))
     if busy or ctx.now - c.hold.at < wait then return "running", "Holding explosion " .. tag end
