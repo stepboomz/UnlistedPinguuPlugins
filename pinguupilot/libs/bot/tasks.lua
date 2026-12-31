@@ -201,7 +201,7 @@ local function plan(m, ctx)
         t.module = m
         t.worth = t.score
     end
-    plans[m] = { at = ctx.now, out = out }
+    plans[m] = { at = ctx.now, out = out, finishing = ctx.finishing_map }
 end
 
 local function plan_due(modules, ctx)
@@ -234,6 +234,10 @@ end
 
 function Tasks.collect(modules, ctx, completed)
     local list = {}
+    -- Re-scan pits, rewards and entrances on the first end-of-map decision.
+    local abyss = ctx.bot.by_id.abyss
+    ctx.finishing_map = completed == true
+    if completed and abyss and plans[abyss] and not plans[abyss].finishing then plans[abyss] = nil end
     plan_due(modules, ctx)
     for _, m in ipairs(modules) do
         local p = plans[m]

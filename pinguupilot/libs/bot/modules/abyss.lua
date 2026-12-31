@@ -261,7 +261,14 @@ local function pit_reachable(ctx, id, p)
 end
 
 local function propose_pits(ctx, out)
+    -- Keep pit positions through a Depths round trip, never across maps.
+    local map = ctx.bot.map
+    if map and map.id == ctx.area:get_id() then
+        map.abyss_pits = map.abyss_pits or st.pits
+        st.pits = map.abyss_pits
+    end
     local any = false
+    st.rest_pending = false
     local farm = farming()
     for _, e in ipairs(core.object_manager.get_entities({ path_prefix = PIT_PATH, sleeping = true }) or {}) do
         local id, p = e:get_id(), Act.position(e)
@@ -269,14 +276,27 @@ local function propose_pits(ctx, out)
         if id and p then note_pit(ctx, id, p, s) end
     end
     for id, p in pairs(st.pits) do
-        if (st.rest_till[id] or 0) <= ctx.now then
+        local key = "abyss_pit:" .. id
+        local rest = st.rest_till[id] or 0
+        if ctx.tasks.blacklist[key] then
+            if rest ~= math.huge then
+                core.log("Bot: skipping blocked Abyss pit " .. id .. " after repeated failures")
+                st.rest_till[id] = math.huge
+            end
+        elseif rest > ctx.now then
+            if rest < math.huge and (p.state == STATE_ACTIVE or p.state == STATE_SPAWNING) then
+                if ctx.finishing_map then st.rest_till[id] = math.min(rest, ctx.now + 3000) end
+                st.rest_pending = true
+            end
+        else
             local s = p.state
             local unread = s == nil and Move.dist(ctx.pos, p) > PIT_UNREAD_RANGE
-            if unread or s == STATE_ACTIVE or (s == STATE_SPAWNING and not portal_spawned(p)) then
-                if pit_reachable(ctx, id, p) then
+            if unread or ((s == STATE_ACTIVE or s == STATE_SPAWNING) and not portal_spawned(p)) then
+                -- A failed local navigation probe is not proof that a distant pit is unreachable.
+                if ctx.finishing_map or pit_reachable(ctx, id, p) then
                     any = true
                     add(out, {
-                        key = "abyss_pit:" .. id, kind = "abyss_pit", label = "Abyss pit", entity_id = id, cell = p,
+                        key = key, max_fails = 3, kind = "abyss_pit", label = "Abyss pit", entity_id = id, cell = p,
                         data = { x = p.x, y = p.y }, repeatable = true, collect = farm,
                         score = ctx.score(100, ctx.priority("abyss"), Move.dist(ctx.pos, p)),
                     })
@@ -528,7 +548,7 @@ local function propose(ctx, out)
             st.obj_at = ctx.now
             st.obj_open = objective_open()
         end
-        if st.obj_open and map_explored_by_clear(ctx) then
+        if st.obj_open and not ctx.finishing_map and map_explored_by_clear(ctx) then
             st.search, st.pending_at = nil, ctx.now
         elseif st.obj_open then
             local f = frontier(ctx)
@@ -552,17 +572,34 @@ end
 
 function M.propose(ctx, out)
     local first = #out + 1
+    local finishing = ctx.finishing_map and not zone_of(ctx.area)
+    st.finish_pending = false
     propose(ctx, out)
+    st.finish_pending = finishing and st.rest_pending
     for i = first, #out do
-        if not ctx.tasks.blacklist[out[i].key] and not ctx.tasks.done[out[i].key] then
+        local t = out[i]
+        -- Distance scoring can push real work below the normal exit threshold.
+        if finishing then t.collect = true end
+        if not ctx.tasks.blacklist[t.key] and not ctx.tasks.done[t.key] and t.score > 0 then
             st.pending_at = ctx.now
-            break
+            if finishing then st.finish_pending = true end
         end
+    end
+    if finishing and not st.finish_pending then
+        st.quiet_since = st.quiet_since or ctx.now
+    else
+        st.quiet_since = nil
     end
     if farming() and not zone_of(ctx.area) then
         local a = summary(ctx)
         if a then a.goal, a.boss_waits = true, M.before_boss(ctx) end
     end
+end
+
+function M.hold_exit(ctx)
+    if st.finish_pending then return true end
+    -- Allow delayed rewards, entrances and a fresh frontier scan after the last pit.
+    return (next(st.pits) ~= nil or st.obj_open == true) and st.quiet_since ~= nil and ctx.now - st.quiet_since < 3500
 end
 
 local function patrol_point(s, center)
@@ -623,6 +660,19 @@ local function fight_pit(task, ctx, s, mob, what)
     return "running", what
 end
 
+local function approach_pit(task, ctx, center, note)
+    local tries = ctx.tasks.failed[task.key] or 0
+    local dest = center
+    if tries > 0 then
+        local cell = core.nav.find_walkable_cell(center.x, center.y, tries == 1 and 18 or 38, { reachable = true })
+        if cell then dest = cell end
+    end
+    local res, why = Move.to(ctx, dest, task.key .. ":approach:" .. tries,
+        { near = dest == center and PIT_REACHED - 2 or 6 })
+    if res == "fail" then return "fail", why end
+    return "running", note
+end
+
 local function run_pit(task, ctx)
     local s = task.state
     local pit = core.object_manager.get_entity(task.entity_id)
@@ -637,17 +687,13 @@ local function run_pit(task, ctx)
             s.unread_at = s.unread_at or ctx.now
             return "running", "looking at the Abyss"
         end
-        local res, why = Move.to(ctx, center, task.key, { near = PIT_REACHED - 2 })
-        if res == "fail" then return "fail", why end
-        return "running", "walking to the Abyss"
+        return approach_pit(task, ctx, center, "walking to the Abyss")
     end
     if not pit_active(pit) then return "done", "pit closed" end
     s.skip = s.skip or {}
     if not s.reached then
         if Move.dist(ctx.pos, center) > PIT_REACHED then
-            local res, why = Move.to(ctx, center, task.key, { near = PIT_REACHED - 2 })
-            if res == "fail" then return "fail", why end
-            return "running", "moving to the Abyss"
+            return approach_pit(task, ctx, center, "moving to the Abyss")
         end
         s.reached = true
         s.last_action = ctx.now

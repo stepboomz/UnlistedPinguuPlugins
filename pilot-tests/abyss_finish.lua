@@ -1,0 +1,82 @@
+-- Inject route.lua, tasks.lua and modules/abyss.lua at the markers. No game actions.
+local now,state,visible,chest,gate=0,1,true,false,false
+local paths={}
+local pit={get_id=function()return 1021 end,get_position=function()return {x=1391,y=517} end,
+    get_transitionable=function()return {state=state} end}
+local reward={get_id=function()return 222 end,get_position=pit.get_position,
+    get_path=function()return "Metadata/Chests/Abyss/AbyssChestGeneric" end,
+    is_opened=function()return false end,is_targetable=function()return true end,get_rarity=function()return "magic" end}
+local door={get_id=function()return 333 end,get_position=pit.get_position,get_target_area=function()return "Abyss_Depths3" end}
+local core={data={},log=function()end,get_update_time=function()return now end,
+    nav={is_reachable=function()return false end,find_walkable_cell=function(x,y,r)
+        table.insert(paths,r) return {x=x+r,y=y} end},
+    object_manager={get_entity=function()return pit end,get_entities=function(q)
+        if q.kind=="chest" then return chest and {reward} or {} end
+        if q.path_prefix:find("Transition") then return gate and {door} or {} end
+        return visible and {pit} or {}
+    end}}
+local route=(function()
+-- ROUTE
+end)()
+local function require(name)
+    if name=="bot.route" then return route end
+    if name=="bot.move" then return {dist=function(a,b)return math.abs(a.x-b.x) end,to=function()return "fail","no path" end} end
+    if name=="bot.act" then return {position=pit.get_position} end
+    if name=="bot.store" then return {module=function()return {} end} end
+    return {log=function()end}
+end
+local tasks=(function()
+-- TASKS
+end)()
+local abyss=(function()
+-- MODULE
+end)()
+local map={id="MapCaldera"}
+local mc={troves=true,enter_depths=true}
+local ctx={area={get_id=function()return map.id end},map=map,bot={map=map,by_id={abyss=abyss}},
+    allows=function()return true end,mcfg=function()return mc end,priority=function()return 1 end,
+    pos={x=1656,y=402},cfg={clearing={}},score=tasks.score,tasks=tasks,log_once=function(_,err)error(err)end}
+local n=0
+local function check(v) n+=1 assert(v,"check "..n) end
+local function tick(ms,done)
+    now,ctx.now=ms,ms
+    return tasks.collect({abyss},ctx,done)[1]
+end
+tasks.reset()
+check(not tick(0,false))
+visible=false
+local t=tick(10,true)
+check(t and t.entity_id==1021 and t.collect and abyss.hold_exit(ctx))
+abyss.on_area(ctx.area)
+tasks.reset()
+for i=1,3 do
+    local a=tick(i*500,true)
+    check(a and a.entity_id==1021)
+    check(tasks.run(tasks.choose({a}),ctx)=="fail")
+end
+check(paths[1]==18 and paths[2]==38)
+check(not tick(2000,true) and abyss.hold_exit(ctx))
+check(not tick(5600,true) and not abyss.hold_exit(ctx))
+visible,state,chest=true,4,true
+check(tick(6000,true).kind=="abyss_chest" and abyss.hold_exit(ctx))
+chest,gate=false,true
+check(tick(6500,true).kind=="abyss_enter" and abyss.hold_exit(ctx))
+mc.enter_depths=false
+check(not tick(7000,true))
+check(not tick(11000,true) and not abyss.hold_exit(ctx))
+map={id="MapCaldera"}
+ctx.map,ctx.bot.map=map,map
+abyss.on_area(ctx.area)
+tasks.reset()
+visible,gate=false,false
+check(not tick(12000,true) and not abyss.hold_exit(ctx))
+visible,state=true,1
+check(tick(13000,true).entity_id==1021 and abyss.hold_exit(ctx))
+state=4
+check(not tick(13500,true) and abyss.hold_exit(ctx))
+chest=true
+check(tick(16000,true).kind=="abyss_chest")
+chest=false
+check(not tick(16500,true) and abyss.hold_exit(ctx))
+check(not tick(20100,true) and not abyss.hold_exit(ctx))
+return n

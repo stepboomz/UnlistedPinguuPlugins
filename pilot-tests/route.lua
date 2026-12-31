@@ -110,6 +110,13 @@ return function(Route, Tasks, setTime)
     check(tick(5300,{spirit})==spirit,"unfinished map can still progress")
     Tasks.reset()
     check(tick(5400,{spirit,explore})==spirit,"area reset")
+    Tasks.reset()
+    local pit=task("abyss","abyss_pit:1021",24,"abyss_pit")
+    tick(0,{explore,pit})
+    ctx.pos.x=100
+    check(tick(5100,{boss,pit},true)==boss,"boss before passed pit")
+    dead=true
+    check(tick(5200,{pit},true)==pit,"revisit passed pit after boss")
     ctx.cfg.strategy="Story"
     check(tick(5500,{chest,hint})==chest,"story unaffected")
     ctx.cfg.strategy="ContentFarmer"

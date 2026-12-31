@@ -100,7 +100,8 @@ local function allowed(t,ctx,c,boss,current)
             or (t.path and t.path>c.chest_range*2+8) then return false end
     end
     if optional[id] and not active(t,id) then
-        local passed = behind(t,ctx,c)
+        -- A boss still takes precedence, but walking past a pit is not completion.
+        local passed = id ~= "abyss" and behind(t,ctx,c)
         if boss then return false end
         if passed and not (current and current.key==t.key) then
             -- Keep required objectives and rewards available once exploration ends.

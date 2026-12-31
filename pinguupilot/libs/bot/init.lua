@@ -1736,6 +1736,10 @@ local function map_tick(ctx)
     Objectives.update(ctx, Bot.map, Store.module("device").strategy)
     local loot_waiting = false
     local list = Tasks.collect(Bot.modules, ctx, reason == "map done")
+    local abyss = Bot.by_id.abyss
+    if reason == "map done" and abyss and Bot.allows(abyss) and abyss.hold_exit(ctx) then
+        reason = nil
+    end
     for _, t in ipairs(list) do
         if not Tasks.blacklist[t.key] and not Tasks.done[t.key] and t.module.id ~= "clear" and (t.collect or t.module.id == "loot" or (t.score or 0) > 2) then loot_waiting = true end
     end
