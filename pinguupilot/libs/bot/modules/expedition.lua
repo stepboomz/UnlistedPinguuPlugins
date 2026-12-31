@@ -129,10 +129,22 @@ local function fresh()
 end
 
 local st = fresh()
+local Helper = { key = 0x74 } -- F5, opt-in per profile
+
+function M.release_helper_key(now)
+    if Helper.release_at and (not now or now >= Helper.release_at) then
+        if core.input.release_key(Helper.key) then Helper.release_at = nil end
+    end
+end
+
+function M.helper_waiting()
+    return st.helper ~= nil
+end
 
 M.keep_on_resume = true
 
 function M.on_area()
+    M.release_helper_key()
     st = fresh()
 end
 
@@ -535,7 +547,7 @@ local function snapshot(ctx)
         end
         local row = {
             index = x.index, det = known and { x = det.x, y = det.y } or nil, entity = x.entity, left = x.left, max = x.max,
-            deployed = x.deployed or {}, state = x.state,
+            deployed = x.deployed or {}, state = x.state, current = x.current,
         }
         s.exc[#s.exc + 1] = row
         if row.det then s.positions[#s.positions + 1] = row.det end
@@ -1629,7 +1641,7 @@ local function refresh(ctx)
             end
         end
     end
-    if nearest_unprepared then
+    if nearest_unprepared and not (mc.helper_f5 and primary) then
         out[#out + 1] = {
             key = "exped_prepare:" .. nearest_unprepared.id, kind = "prepare", label = "Prepare Runes of Aldur remnant",
             entity_id = nearest_unprepared.id, cell = nearest_unprepared.pos, score = ctx.score(BASE, prio),
@@ -1645,7 +1657,7 @@ local function refresh(ctx)
             end
         end
     end
-    local content = primary and fp and not st.skipped[primary.exc.index] and #(build_targets(ctx, s, primary.pos, fp)) > 0
+    local content = primary and fp and not st.skipped[primary.exc.index] and (mc.helper_f5 or #(build_targets(ctx, s, primary.pos, fp)) > 0)
     local nearest_standalone, nsd = nil, math.huge
     for _, r in ipairs(s.remnants) do
         local lootable = r.state == 6 and r.targetable
@@ -1724,7 +1736,7 @@ local function logbook_empty(ctx)
         if okT and t == true then return false end
     end
     for _, d in ipairs(s.detonators) do
-        if placeable_detonator(ctx, d) and #(build_targets(ctx, s, d.pos, nil)) > 0 then return false end
+        if placeable_detonator(ctx, d) and (mc.helper_f5 or #(build_targets(ctx, s, d.pos, nil)) > 0) then return false end
     end
     for _, r in ipairs(s.remnants) do
         if not st.declined[r.id] then
@@ -2233,6 +2245,92 @@ local function resume_solve(ps, slice)
     set_plan(plan, job.at_build, job.index)
 end
 
+function Helper.plugin()
+    local ok, plugins = pcall(core.host.get_plugins)
+    for _, p in ipairs(ok and plugins or {}) do
+        if p.id == "expedition-helper" and p.enabled and p.loaded and not p.error then return p end
+    end
+end
+
+function Helper.start(task, ctx, exc, det_pos)
+    local ps = place_state(exc.index)
+    local count = #exc.deployed
+    if not exc.max or exc.max <= 0 or exc.left == nil then return "running", "Waiting for excavation data" end
+    if count == 0 and (exc.current == false or dist(ctx.pos, det_pos) > 12) then
+        return move(ctx, task, det_pos, "helper", "Approaching Expedition Helper site", 5)
+    end
+    local plugin = Helper.plugin()
+    if not plugin then
+        ctx.bot.stop("Expedition Helper unavailable; enable it or turn off Helper F5")
+        return "done", "Expedition Helper unavailable"
+    end
+    local state = core.league.expedition.get_state()
+    if not state then return "running", "Waiting for Expedition state" end
+    if not ps.helper_sent and count == 0 and exc.left == exc.max and not plugin.actor_lease and not state.placing then
+        local input = core.input.get_state()
+        if not input.game_focused or input.paused or input.game_paused or input.ui_open or input.ui_waits then
+            return "running", "Expedition Helper: focus the game and close menus"
+        end
+        if not ps.helper_ready then
+            Move.stop_moving()
+            ps.helper_ready = ctx.now + 350
+        end
+        if ctx.now < ps.helper_ready then return "running", "Waiting at the detonator" end
+        if not core.input.is_key_down(Helper.key) then
+            local ok, why = core.input.hold_key(Helper.key)
+            if not ok then return "running", "Expedition Helper F5: " .. tostring(why) end
+            Helper.release_at = ctx.now + 160
+            core.log("Bot: Expedition Helper F5 sent for excavation " .. tostring(exc.index))
+        end
+    end
+    ps.helper_sent = true
+    st.helper = { index=exc.index, id=id_of(exc.entity), count=count, max=exc.max, changed=ctx.now, task=task }
+    return "running", "Waiting for Expedition Helper"
+end
+
+-- Hold the normal task scheduler while Helper owns movement, rolls and placement.
+-- Never infer completion from elapsed time, a missing detonator or a partial plan.
+function M.helper_tick(ctx)
+    local h = st.helper
+    if not h then return end
+    if not ctx.mcfg(M.id).helper_f5 then st.helper = nil return end
+    local s = snapshot(ctx)
+    local exc = det_by_index(s, h.index)
+    local det = exc and exc.entity
+    local same = det and h.id and id_of(det) == h.id
+    if (same and detonation_started(det)) or (h.detonating and (not det or (same and not targetable(det)))) then
+        st.helper = nil
+        st.refresh_at = -math.huge
+        return
+    end
+    if same and exc.max == h.max and #exc.deployed > h.count then
+        h.count, h.changed = #exc.deployed, ctx.now
+    end
+    if ctx.now - h.changed >= 60000 then
+        st.helper = nil
+        ctx.bot.stop("Expedition Helper: no progress for 60s, check F5 and placement")
+        return
+    end
+    if h.count == 0 and ctx.now - h.changed >= 15000 then
+        return "Expedition Helper: no explosives yet, check F5 and Helper status"
+    end
+    if not same or not targetable(det) or exc.max ~= h.max or exc.left ~= 0 or #exc.deployed ~= h.max then
+        return "Expedition Helper: waiting for placement " .. h.count .. "/" .. h.max
+    end
+    local plugin = Helper.plugin()
+    if ctx.now - h.changed < 3000 or not plugin or plugin.actor_lease then return "Expedition Helper: finishing rewards" end
+    local p = pos_of(det)
+    if not p or dist(ctx.pos,p) > 18 then return "Expedition Helper: waiting for return to detonator" end
+    local ps = place_state(h.index)
+    if not ps.placement_done then
+        begin_detonation(h.task, ctx, s, exc, members_of(ctx, s, footprint(ctx, s, p, exc)))
+        core.log("Bot: Expedition Helper placement confirmed " .. h.count .. "/" .. h.max)
+    end
+    h.detonating = true
+    local _, note = interact(ctx, h.task, det, "detonate", "Detonating expedition")
+    return note
+end
+
 local function run_expedition(task, ctx)
     local s = snapshot(ctx)
     local mc = ctx.mcfg(M.id)
@@ -2251,6 +2349,7 @@ local function run_expedition(task, ctx)
     local det_pos = pos_of(det)
     if not det_pos or not targetable(det) then return "done", "detonator used" end
     if detonation_started(det) then return "done", "detonation started" end
+    if mc.helper_f5 then return Helper.start(task, ctx, exc, det_pos) end
     local ps = place_state(exc.index)
     local function use_detonator(suffix, label)
         return interact(ctx, task, det, suffix, label)
@@ -2495,6 +2594,7 @@ function M.sublevels(ctx)
 end
 
 function M.holding()
+    if st.helper then return true end
     for idx in pairs(st.records) do
         local c = chain_pending(idx)
         if c and (c.hold or c.near_live) then return true end
@@ -2834,6 +2934,7 @@ end
 local fill_note = nil
 local preview_note = nil
 function M.settings(mc, W)
+    W.toggle(mc, "helper_f5", "Expedition Helper (F5)", "Helper places explosives and selects rewards. Pilot detonates a full chain.")
     local Bot = require("bot.init")
     local kit, Parts = require("kit"), require("bot.parts")
     Parts.switches({

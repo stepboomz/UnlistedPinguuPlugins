@@ -242,6 +242,16 @@ if core.storage.read_export then
     end
 end
 
+if core.storage.read_export then
+    local ok, profile = pcall(core.storage.read_export, "pilot-helper-profile.txt")
+    local cfg = ok and profile and Store.profile(profile)
+    local ex = cfg and cfg.modules and cfg.modules.expedition
+    if ex and ex.helper_f5 == nil then
+        ex.helper_f5 = true
+        Store.touch()
+    end
+end
+
 local STORY_RETRY_MS = 3000
 
 Tasks.on_fail = function(task, note, given_up)
@@ -2106,6 +2116,7 @@ local MANUAL_STOPS = { hotkey = true, harness = true, ["scheduled stop"] = true 
 
 function Bot.stop(reason)
     if not Bot.running then return end
+    if Bot.by_id.expedition then Bot.by_id.expedition.release_helper_key() end
     if MANUAL_STOPS[reason] and Store.cfg().movement.continuous then
         Store.cfg().movement.continuous = false
         Store.touch()
@@ -2152,6 +2163,8 @@ local function log_status(now)
 end
 
 function Bot.tick(now)
+    local expedition = Bot.by_id.expedition
+    if expedition then expedition.release_helper_key(now) end
     log_status(now)
     Dashboard.tick(Bot, now)
     if Bot.running then Bot.hud_totals.save(Bot.session, now) end
@@ -2207,6 +2220,10 @@ function Bot.tick(now)
         end
     end
     if input.game_paused and not shopping then
+        if expedition and expedition.helper_waiting() and core.game_ui.is_open("expedition_remnant") then
+            Bot.status = "Expedition Helper: choosing rewards"
+            return
+        end
         if core.game_ui.is_open("expedition_remnant") == true then
             if Act.every("close_remnant", 500, now) then core.game_ui.close("expedition_remnant", { queued = true }) end
             Bot.status = "closing the rune window"
@@ -2261,6 +2278,20 @@ function Bot.tick(now)
     local okF, in_fog = pcall(deadly_fog, ctx)
     if not okF then log_once("deadly fog", "Bot: fog check error: " .. tostring(in_fog)) end
     if okF and in_fog then return end
+    if expedition and expedition.helper_waiting() and Bot.phase == "map" and not Bot.map_new
+        and area_kind(area) == "map" and Bot.enabled(expedition) then
+        local ok, note = pcall(expedition.helper_tick, ctx)
+        if not Bot.running then return end
+        if not ok then
+            Bot.stop("Expedition Helper: " .. tostring(note))
+            return
+        end
+        if note then
+            Bot.stall.reset()
+            Bot.status = note
+            return
+        end
+    end
     if Bot.story_on() and stunned_for_ever(ctx) then return end
     if Bot.phase == "map" and Bot.story_on() then
         local okS, hiding, note = pcall(Bot.by_id.story.shelter, ctx)
