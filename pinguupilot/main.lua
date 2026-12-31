@@ -2210,6 +2210,18 @@ function on_tick(stage)
         stop_all("stopTravel")
     end
     was.combat, was.travel = combat_key.on, travel_key.on
+    local expedition = Bot.by_id.expedition
+    if Bot.running and Bot.phase == "map" and expedition and expedition.helper_waiting()
+        and Bot.enabled(expedition) and Bot.cfg().modules.expedition.helper_f5 then
+        if cast.waiting then
+            release_key(cast.waiting.key)
+            cast.waiting = nil
+        end
+        reset_target()
+        reset_run()
+        state.status = "Waiting for Expedition Helper"
+        return
+    end
     if combat_key.on or travel_key.on then
         do_skills(me, now)
     else

@@ -1532,7 +1532,15 @@ local function refresh(ctx)
     for _, x in ipairs(s.exc) do
         if chain_pending(x.index) and not st.skipped[x.index] then chain_open = true end
     end
-    if not logbook and not chain_open then
+    -- Helper scouts the markers itself. Once a switch is reachable, do not
+    -- keep sending Pilot to each marker before handing it over.
+    local helper_site = false
+    if mc.helper_f5 then
+        for _, d in ipairs(s.detonators) do
+            if placeable_detonator(ctx,d) then helper_site = true break end
+        end
+    end
+    if not logbook and not chain_open and not helper_site then
         local best, bd = nil, math.huge
         local function consider(id, p)
             if (st.closest[id] or math.huge) <= SCOUT_DISTANCE or ctx.tasks.blacklist["exped_scout:" .. id] then return end
@@ -1674,7 +1682,7 @@ local function refresh(ctx)
         }
     end
     if primary and (resumed or ((content or #primary.exc.deployed > 0) and not detonation_started(primary.entity))) then
-        local placing = #(primary.exc.deployed or {}) > 0
+        local placing = helper_site or #(primary.exc.deployed or {}) > 0
         if not placing then
             local okS, es = pcall(core.league.expedition.get_state)
             placing = okS and type(es) == "table" and es.placing == true
@@ -2273,24 +2281,46 @@ function Helper.start(task, ctx, exc, det_pos)
     end
     local state = core.league.expedition.get_state()
     if not state then return "running", "Waiting for Expedition state" end
-    if not ps.helper_sent and count == 0 and exc.left == exc.max and not plugin.actor_lease and not state.placing then
+    -- "placing" is the game's placement UI, not an acknowledgement from
+    -- Expedition Helper. A transient lease is not an acknowledgement either.
+    if count == 0 then
+        local function defer(reason)
+            ps.deferred_at = ps.deferred_at or ctx.now
+            if ps.helper_reason ~= reason then
+                core.log("Bot: Expedition Helper F5 deferred: " .. reason)
+                ps.helper_reason = reason
+            end
+            if ctx.now - ps.deferred_at >= 60000 then
+                ps.deferred_at = nil
+                ctx.bot.stop("Expedition Helper F5 not sent: " .. reason)
+                return "done", reason
+            end
+            return "running", "Expedition Helper: " .. reason
+        end
+        if exc.left ~= exc.max then return defer("waiting for consistent explosive count") end
+        if plugin.actor_lease then return defer("Helper controls movement") end
         local input = core.input.get_state()
         if not input.game_focused or input.paused or input.game_paused or input.ui_open or input.ui_waits then
-            return "running", "Expedition Helper: focus the game and close menus"
+            return defer("focus the game and close menus")
         end
         if not ps.helper_ready then
             Move.stop_moving()
             ps.helper_ready = ctx.now + 350
         end
         if ctx.now < ps.helper_ready then return "running", "Waiting at the detonator" end
-        if not core.input.is_key_down(Helper.key) then
+        if core.input.is_key_down(Helper.key) then
+            core.log("Bot: Expedition Helper F5 already held, observing manual start")
+        else
             local ok, why = core.input.hold_key(Helper.key)
-            if not ok then return "running", "Expedition Helper F5: " .. tostring(why) end
+            if not ok then return defer("F5 refused: " .. tostring(why)) end
             Helper.release_at = ctx.now + 160
-            core.log("Bot: Expedition Helper F5 sent for excavation " .. tostring(exc.index))
+            core.log("Bot: Expedition Helper F5 sent for excavation " .. tostring(exc.index) .. ", placing=" .. tostring(state.placing))
         end
+    else
+        core.log("Bot: Expedition Helper resuming existing chain " .. count .. "/" .. exc.max)
     end
-    ps.helper_sent = true
+    ps.helper_ready, ps.helper_reason, ps.deferred_at = nil, nil, nil
+    Move.status = "waiting for Expedition Helper"
     st.helper = { index=exc.index, id=id_of(exc.entity), count=count, max=exc.max, changed=ctx.now, task=task }
     return "running", "Waiting for Expedition Helper"
 end
@@ -2311,6 +2341,7 @@ function M.helper_tick(ctx)
         return
     end
     if same and exc.max == h.max and #exc.deployed > h.count then
+        if h.count == 0 then core.log("Bot: Expedition Helper first placement confirmed") end
         h.count, h.changed = #exc.deployed, ctx.now
     end
     if ctx.now - h.changed >= 60000 then

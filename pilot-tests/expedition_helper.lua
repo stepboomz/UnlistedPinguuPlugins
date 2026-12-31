@@ -2,14 +2,15 @@
 local sent,released,fired,stops,moves=0,0,0,0,0
 local plugin={id="expedition-helper",enabled=true,loaded=true}
 local input={game_focused=true}
+local placing,refuse=true,false
 local function require(name)
     if name=="bot.move" then return {stop_moving=function()end,to=function()moves+=1 return "moving" end} end
     return {}
 end
 local core={log=function()end,host={get_plugins=function()return {plugin}end},
-    storage={set=function()end},league={expedition={get_state=function()return {}end}},
+    storage={set=function()end},league={expedition={get_state=function()return {placing=placing}end}},
     input={get_state=function()return input end,is_key_down=function()return false end,
-    hold_key=function(k)assert(k==116) sent+=1 return true end,
+    hold_key=function(k)assert(k==116) if refuse then return false,"busy" end sent+=1 return true end,
     release_key=function(k)assert(k==116) released+=1 return true end}}
 -- MODULE
 local pos={x=12,y=1}
@@ -35,9 +36,17 @@ assert(moves==1 and sent==0)
 ctx.pos=pos
 input.game_focused=false
 tick(500)
-assert(sent==0)
+assert(sent==0 and not M.helper_waiting(),"game placement mode alone is not a Helper start")
 input.game_focused=true
+plugin.actor_lease=true
 tick(600)
+assert(not M.helper_waiting() and sent==0,"temporary actor lease must not swallow F5")
+plugin.actor_lease=false
+tick(620)
+refuse=true
+tick(980)
+assert(not M.helper_waiting() and sent==0,"failed F5 must not be marked sent")
+refuse=false
 tick(1000)
 assert(sent==1 and M.helper_waiting())
 tick(1250)
@@ -70,4 +79,17 @@ M.on_area()
 plugin.enabled=false
 tick(77000)
 assert(stops==2 and sent==1)
+M.on_area()
+exc.deployed,exc.left={},2
+plugin.enabled,placing=true,false
+tick(78000)
+tick(78500)
+assert(sent==2 and M.helper_waiting(),"start even when placement UI is closed")
+tick(79000)
+assert(sent==2 and released==2)
+M.on_area()
+plugin.actor_lease=true
+tick(80000)
+tick(141000)
+assert(stops==3 and sent==2 and not M.helper_waiting(),"bounded wait without taking over Helper")
 return "Helper handoff OK"
