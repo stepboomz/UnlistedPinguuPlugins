@@ -122,7 +122,7 @@ M.TARGET_NAMES[#M.TARGET_NAMES + 1] = ENCASED_NAME
 local function fresh()
     return {
         declined = {}, skipped = {}, fired = {}, class = {}, prog = {}, records = {}, closest = {}, reach = {},
-        det_pos = {}, known = {},
+        det_pos = {}, missing = {}, scouted = {}, known = {},
         plan = nil, snap = nil, snap_at = -math.huge, scan = nil, scan_at = -math.huge, tasks = {}, refresh_at = -math.huge,
         recipe_values = {}, counts = {}, visited = {}, view = nil, sends = {}, place = {}, rerolled = {}, chain = {}, chain_checked = {}, orbit = nil, sub = nil,
     }
@@ -714,8 +714,35 @@ local function detonation_started(e)
     return states_of(e).activated == 1
 end
 
+-- Deployed cells persist after a blast and when the site is outside the
+-- loaded area. Never use them alone as permission to walk back to a switch.
+local function unconfirmed(ctx, x)
+    local idx = x.index
+    if x.entity or st.fired[idx] or #x.deployed == 0 then
+        st.missing[idx] = nil
+        return false
+    end
+    local watch = st.missing[idx]
+    if not watch then
+        watch = {}
+        st.missing[idx] = watch
+        core.log("Bot: Expedition deferring missing detonator " .. tostring(idx) .. ", waiting for a live target")
+    end
+    if not x.det or dist(ctx.pos, x.det) > MATCH_RADIUS then
+        watch.since = nil
+        return true
+    end
+    if not watch.last or ctx.now - watch.last > 1500 then watch.since = nil end
+    watch.last = ctx.now
+    watch.since = watch.since or ctx.now
+    if ctx.now - watch.since < 3000 then return true end
+    -- Already at the site for several scans. Permit normal blast cleanup.
+    st.fired[idx], st.missing[idx] = true, nil
+    return false
+end
+
 local function excavation_done(x)
-    if st.skipped[x.index] then return true end
+    if st.skipped[x.index] or st.fired[x.index] then return true end
     if x.entity and not targetable(x.entity) then return true end
     return false
 end
@@ -723,7 +750,7 @@ end
 local function awaiting(ctx, x)
     if not x.det or st.skipped[x.index] or st.fired[x.index] then return false end
     if x.entity then return targetable(x.entity) and not detonation_started(x.entity) end
-    return #x.deployed > 0 or (in_logbook(ctx) and (x.left or 0) > 0)
+    return #x.deployed == 0 and in_logbook(ctx) and (x.left or 0) > 0 and not st.scouted[x.index]
 end
 
 local function unfinished_owning(ctx, s, loc)
@@ -875,7 +902,8 @@ local function chain_of(ctx, s, exc)
         st.chain_checked[exc.index] = true
         local ok, v = pcall(core.storage.get, CHAIN_KEY)
         if ok and type(v) == "table" and v.area == ctx.area:get_id() and v.n == #cells and v.x == cells[1].x and v.y == cells[1].y then
-            st.fired[exc.index] = true
+            -- The first checkpoint is saved before the detonator is pressed.
+            if v.i > 1 then st.fired[exc.index] = true end
             core.log("Bot: Expedition chain resumed at explosion " .. tostring(v.i) .. " of " .. #cells)
             return chain_start(ctx, exc.index, cells, v.i)
         end
@@ -1148,9 +1176,9 @@ end
 local function leftover_position(ctx, s)
     local best, bd = nil, math.huge
     for _, x in ipairs(s.exc) do
-        if x.det and not excavation_done(x) and reachable(ctx, x.det, 0) then
+        if x.det and x.entity and not excavation_done(x) and not detonation_started(x.entity) and reachable(ctx, x.det, 0) then
             local d = dist(ctx.pos, x.det)
-            if d < bd then best, bd = x.det, d end
+            if d < bd then best, bd = x, d end
         end
     end
     return best
@@ -1455,7 +1483,7 @@ local function refresh(ctx)
             break
         end
     end
-    local resumed = nil
+    local resumed, deferred = nil, false
     if logbook and #s.exc == 1 and #s.exc[1].deployed > 0 and not s.exc[1].entity then
         for _, r in ipairs(s.remnants) do
             if r.state == 3 or r.state == 4 or r.state == 6 or r.state == 7 then st.fired[s.exc[1].index] = true end
@@ -1473,9 +1501,15 @@ local function refresh(ctx)
             st.chain[x.index] = nil
             clear_plan()
         end
-        if x.entity then
-            if #x.deployed > 0 and (detonation_started(x.entity) or not targetable(x.entity)) then st.fired[x.index] = true end
-        elseif awaiting(ctx, x) then
+        if unconfirmed(ctx, x) then
+            deferred = true
+        elseif x.entity then
+            if targetable(x.entity) and not detonation_started(x.entity) then
+                if not st.skipped[x.index] then st.fired[x.index] = nil end
+            elseif #x.deployed > 0 then
+                st.fired[x.index] = true
+            end
+        elseif not primary and awaiting(ctx, x) then
             resumed = resumed or { pos = x.det, exc = x }
         end
     end
@@ -1527,7 +1561,7 @@ local function refresh(ctx)
             cell = nearest_standalone.pos, score = held and (st.engaged.done_at and 1 or ENGAGE_SCORE) or ctx.score(BASE, prio), interrupt = held ~= nil, grab = held ~= nil, repeatable = true,
         }
     end
-    if primary and (resumed or (content and not detonation_started(primary.entity))) then
+    if primary and (resumed or ((content or #primary.exc.deployed > 0) and not detonation_started(primary.entity))) then
         local placing = #(primary.exc.deployed or {}) > 0
         if not placing then
             local okS, es = pcall(core.league.expedition.get_state)
@@ -1540,7 +1574,7 @@ local function refresh(ctx)
     end
     for idx, rec in pairs(st.records) do
         local x = det_by_index(s, idx)
-        if resumed and resumed.exc.index == idx then
+        if (x and st.missing[idx]) or (resumed and resumed.exc.index == idx) then
             continue
         elseif x and incomplete_for(ctx, s, x) then
             if x.entity == nil or not targetable(x.entity) or detonation_started(x.entity) then
@@ -1562,10 +1596,10 @@ local function refresh(ctx)
         local lp = leftover_position(ctx, s)
         if lp then
             out[#out + 1] = {
-                key = "exped_leftover", kind = "goto", label = "Going to leftover excavation", cell = lp, data = { near = SCOUT_DISTANCE },
+                key = "exped_leftover", kind = "goto", label = "Going to leftover excavation", cell = lp.det, data = { near = SCOUT_DISTANCE, index = lp.index },
                 repeatable = true, score = ctx.score(BASE, ctx.priority("expedition_leftover")),
             }
-        else
+        elseif not deferred then
             local f = frontier(ctx)
             if f and not ctx.tasks.blacklist["exped_explore:" .. tostring(f.id)] then
                 out[#out + 1] = {
@@ -2104,23 +2138,22 @@ local function run_expedition(task, ctx)
     local mc = ctx.mcfg(M.id)
     local exc = det_by_index(s, task.data.index)
     local det = exc and exc.entity
-    local det_pos = (det and pos_of(det)) or (exc and awaiting(ctx, exc) and exc.det) or nil
-    if not det_pos or (det and not targetable(det)) then return "done", "detonator used" end
-    if det and detonation_started(det) then return "done", "detonation started" end
+    if not det then
+        -- Only an undiscovered, unused Logbook site may be scouted by position.
+        if exc and awaiting(ctx, exc) then
+            if dist(ctx.pos, exc.det) > MATCH_RADIUS then
+                return move(ctx, task, exc.det, "discover", "Scouting a Logbook excavation", MATCH_RADIUS)
+            end
+            st.scouted[exc.index] = true
+        end
+        return "done", "no live detonator"
+    end
+    local det_pos = pos_of(det)
+    if not det_pos or not targetable(det) then return "done", "detonator used" end
+    if detonation_started(det) then return "done", "detonation started" end
     local ps = place_state(exc.index)
     local function use_detonator(suffix, label)
-        if det then
-            ps.gone_at = nil
-            return interact(ctx, task, det, suffix, label)
-        end
-        if dist(ctx.pos, det_pos) < 20 then
-            ps.gone_at = ps.gone_at or ctx.now
-            if ctx.now - ps.gone_at > 3000 then
-                st.fired[exc.index] = true
-                return "done", "the detonator is gone"
-            end
-        end
-        return move(ctx, task, det_pos, "back", "Walking back to the detonator", 10)
+        return interact(ctx, task, det, suffix, label)
     end
     local fp = footprint(ctx, s, det_pos, exc)
     local members = members_of(ctx, s, fp)
@@ -2421,6 +2454,7 @@ local function run_cleanup(task, ctx)
     local rec = st.records[idx]
     local exc = det_by_index(s, idx)
     if not rec or not exc then return "done", "no detonation record" end
+    if unconfirmed(ctx, exc) then return "done", "detonation unconfirmed" end
     local det = exc.entity
     if det and targetable(det) and not detonation_started(det) then return "done", "detonator not used yet" end
     local cluster = det and exc.det and footprint(ctx, s, exc.det, exc) or rec.locs
@@ -2516,6 +2550,14 @@ function M.run(task, ctx)
         return "running", "scouting"
     end
     if task.kind == "goto" then
+        if task.key == "exped_leftover" then
+            local site = det_by_index(snapshot(ctx), task.data.index)
+            if not site or not site.entity or excavation_done(site) or detonation_started(site.entity) then
+                return "done", "no live detonator"
+            end
+            task.cell = pos_of(site.entity)
+            if not task.cell then return "done", "no detonator position" end
+        end
         local res, why = Move.to(ctx, task.cell, task.key, { near = task.data and task.data.near or 10 })
         if res == "fail" then return "fail", why end
         if res == "arrived" then return "done", "reached" end
