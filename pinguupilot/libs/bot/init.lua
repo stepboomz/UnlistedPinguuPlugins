@@ -1263,13 +1263,17 @@ function Bot.time_limit()
     return minutes
 end
 
+function Bot.map_seconds(m, now)
+    return ((m.f5_wait_since or now) - m.started - (m.f5_wait_ms or 0)) / 1000
+end
+
 local function want_exit(ctx)
     if Bot.story_on() then return story_exit(ctx) end
     local c = ctx.cfg.clearing
     local minutes = Bot.time_limit()
     local m = Bot.map
     if m.walled then return "stuck inside a wall" end
-    local elapsed = (ctx.now - m.started) / 1000
+    local elapsed = Bot.map_seconds(m, ctx.now)
     local limited = minutes > 0 and tostring(ctx.area:get_id() or ""):find("^Delirium_Act1Town") == nil and ctx.area:get_id() ~= "MapUberBoss_Delirium" and not require("bot.expfarmer").at_barrier(ctx)
     if limited and elapsed > minutes * 60 + 60 then return "time limit (emergency)" end
     if limited and elapsed > minutes * 60 then return "time limit" end
@@ -2370,6 +2374,18 @@ function Bot.tick(now)
     end
     if Bot.phase == "map" and Bot.map and not Bot.map_new and not Bot.story_on() and area_kind(area) == "map" then
         local m = Bot.map
+        local waiting = not m.stall_exit and expedition and Bot.enabled(expedition) and expedition.wait_for_f5(ctx)
+        if waiting then
+            m.f5_wait_since = m.f5_wait_since or now
+            Bot.stall.reset()
+            Bot.status = waiting
+            return
+        end
+        if m.f5_wait_since then
+            m.f5_wait_ms = (m.f5_wait_ms or 0) + now - m.f5_wait_since
+            m.f5_wait_since = nil
+            Bot.stall.reset()
+        end
         if not m.stall_exit then
             local ok, reason = pcall(Bot.stall.poll, ctx, ritual_running, stat)
             if not ok then

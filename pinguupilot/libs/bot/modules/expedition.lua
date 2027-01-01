@@ -2428,10 +2428,32 @@ function Helper.plugin()
     end
 end
 
-function Helper.can_press(plugin)
+local function input_blocker()
     local input = core.input.get_state()
-    return plugin ~= nil and not plugin.actor_lease and input.game_focused == true
-        and not (input.paused or input.game_paused or input.ui_open or input.ui_waits)
+    if not input.game_focused then return "focus the game" end
+    if input.paused or input.game_paused then return "game paused" end
+    if input.ui_open then return "close the open menu" end
+    if input.ui_waits then return "waiting for game UI" end
+end
+
+function Helper.can_press(plugin)
+    return plugin ~= nil and not plugin.actor_lease and not input_blocker()
+end
+
+-- Waiting for permission to send F5 is distinct from Helper owning movement.
+-- Keep combat available and let the scheduler recheck the site before sending.
+function M.wait_for_f5(ctx)
+    local wait = st.f5_wait
+    if not wait then return end
+    local reason = input_blocker()
+    if ctx.mcfg(M.id).helper_f5 and (reason or ctx.now < wait.retry_at) then
+        if reason and wait.reason ~= reason then
+            wait.reason = reason
+            core.log("Bot: Expedition Helper F5 deferred: " .. reason)
+        end
+        return "Expedition Helper F5: " .. wait.reason
+    end
+    st.f5_wait = nil
 end
 
 function Helper.leave(ctx, index, reason)
@@ -2463,13 +2485,17 @@ function Helper.start(task, ctx, exc, det_pos)
     -- "placing" is the game's placement UI, not an acknowledgement from
     -- Expedition Helper. A transient lease is not an acknowledgement either.
     if count == 0 then
-        local function defer(reason)
-            ps.deferred_at = ps.deferred_at or ctx.now
+        local function defer(reason, wait_for_input)
+            if not wait_for_input then ps.deferred_at = ps.deferred_at or ctx.now end
             if ps.helper_reason ~= reason then
                 core.log("Bot: Expedition Helper F5 deferred: " .. reason)
                 ps.helper_reason = reason
             end
-            if ctx.now - ps.deferred_at >= 60000 then
+            if wait_for_input then
+                ps.deferred_at = nil
+                st.f5_wait = { reason = reason, retry_at = ctx.now + 500 }
+                Move.stop_moving()
+            elseif ctx.now - ps.deferred_at >= 60000 then
                 ps.deferred_at = nil
                 Helper.leave(ctx, exc.index, "Expedition Helper F5 not sent: " .. reason)
                 return "done", reason
@@ -2478,9 +2504,8 @@ function Helper.start(task, ctx, exc, det_pos)
         end
         if exc.left ~= exc.max then return defer("waiting for consistent explosive count") end
         if plugin.actor_lease then return defer("Helper controls movement") end
-        if not Helper.can_press(plugin) then
-            return defer("focus the game and close menus")
-        end
+        local blocked = input_blocker()
+        if blocked then return defer(blocked, true) end
         if not ps.helper_ready then
             Move.stop_moving()
             ps.helper_ready = ctx.now + 350
@@ -2490,7 +2515,7 @@ function Helper.start(task, ctx, exc, det_pos)
             core.log("Bot: Expedition Helper F5 already held, observing manual start")
         else
             local ok, why = core.input.hold_key(Helper.key)
-            if not ok then return defer("F5 refused: " .. tostring(why)) end
+            if not ok then return defer("F5 refused: " .. tostring(why), true) end
             Helper.release_at = ctx.now + 160
             core.log("Bot: Expedition Helper F5 sent for excavation " .. tostring(exc.index) .. ", placing=" .. tostring(state.placing))
         end

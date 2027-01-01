@@ -209,7 +209,7 @@ end
 local function draw_map(p, theme, m, explored)
     local w = p:size()
     local limit = Bot.time_limit() * 60
-    local seconds = (core.get_update_time() - m.started) / 1000
+    local seconds = Bot.map_seconds(m, core.get_update_time())
     local late = limit > 0 and seconds > limit * LATE
     local time = W.fmt_time(seconds) .. (limit > 0 and " / " .. W.fmt_time(limit) or "")
     local tw = p:measure(time, { size = 12, font = "mono" })

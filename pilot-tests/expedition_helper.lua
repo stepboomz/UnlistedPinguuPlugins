@@ -31,6 +31,8 @@ local function tick(t)
     st.scan,st.scan_at={actors={},encased={}},t
     M.release_helper_key(t)
     if st.helper then return M.helper_tick(ctx) end
+    local waiting=M.wait_for_f5(ctx)
+    if waiting then return waiting end
     return run_expedition(task,ctx)
 end
 tick(0)
@@ -41,17 +43,17 @@ tick(500)
 assert(sent==0 and not M.helper_waiting(),"game placement mode alone is not a Helper start")
 input.game_focused=true
 plugin.actor_lease=true
-tick(600)
+tick(1000)
 assert(not M.helper_waiting() and sent==0,"temporary actor lease must not swallow F5")
 plugin.actor_lease=false
-tick(620)
+tick(1020)
 refuse=true
-tick(980)
+tick(1380)
 assert(not M.helper_waiting() and sent==0,"failed F5 must not be marked sent")
 refuse=false
-tick(1000)
+tick(1900)
 assert(sent==1 and M.helper_waiting())
-tick(1250)
+tick(2100)
 assert(released==1)
 exc.deployed={pos}
 exc.left=1
@@ -145,12 +147,28 @@ span(759200,761000)
 assert(fired==0 and exits==1 and not M.helper_waiting(),"abandon the broken chain and request a new map")
 begin(0,20)
 input.game_focused=false
-span(800000,859000)
-assert(exits==0,"allow time to refocus")
-span(859200,862000,function()return exits>0 end)
-assert(exits==1 and st.skipped[1] and reason=="Expedition Helper F5 not sent: focus the game and close menus")
+span(800000,880000)
+assert(exits==0 and sent==0 and not st.skipped[1] and st.f5_wait)
+input.game_focused=true
+input.ui_open=true
+assert(tick(1800000):find("close the open menu") and exits==0 and sent==0)
+input.ui_open=false
+input.ui_waits=true
+assert(tick(1800200):find("waiting for game UI"))
+input.ui_waits=false
+refuse=true
+span(1800400,1870000)
+assert(exits==0 and sent==0 and not st.skipped[1])
+refuse=false
+span(1870200,1872000)
+assert(sent==1 and exits==0 and M.helper_waiting() and not st.f5_wait)
 begin(0,20)
-span(900000,902000,function()return M.helper_waiting()end)
+input.game_focused=false
+tick(1880000)
+assert(st.f5_wait)
+begin(0,20)
+assert(not st.f5_wait,"a new area must clear the wait")
+span(1900000,1902000,function()return M.helper_waiting()end)
 M.helper_failed(ctx,"test error")
 assert(exits==1 and not M.helper_waiting() and reason=="Expedition Helper: test error")
 return "Helper recovery OK"
