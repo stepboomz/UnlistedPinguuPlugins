@@ -180,4 +180,15 @@ if Trip then
     Trip.clear()
     check(not Trip.restore(parent,63000))
 end
+-- Caldera: pit and seal are 34 cells apart. A distant seal must not preempt it.
+tasks.reset()
+local hole={kind="abyss_pit",key="abyss_pit:2305",cell={x=2231,y=1368},score=100}
+local seal={kind="essence",key="essence:2230",data={x=2252,y=1395},score=5}
+local far={kind="essence",key="essence:9",data={x=2340,y=1368},score=10}
+check(tasks.choose({hole,far})==hole)
+check(tasks.choose({hole,far,seal})==seal)
+check(tasks.choose({hole,seal})==seal)
+check(tasks.choose({hole})==hole)
+tasks.reset()
+check(tasks.choose({hole,seal})==seal)
 return n

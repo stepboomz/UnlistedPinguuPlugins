@@ -325,10 +325,31 @@ local function switch(cur, best, now)
     return take(best, now)
 end
 
+-- Open a nearby seal before starting the pit. Use the crystal position,
+-- not the approach cell, and only consider tasks allowed by the route.
+local function nearby_essence(pit, list)
+    for _, task in ipairs(list) do
+        if task.kind == "essence" and task.data and pit.cell then
+            local dx, dy = task.data.x - pit.cell.x, task.data.y - pit.cell.y
+            if dx * dx + dy * dy <= 50 * 50 then return task end
+        end
+    end
+end
+
 function Tasks.choose(list)
     local now = core.get_update_time()
     local cur = Tasks.current
     local best = list[1]
+    if best and best.kind == "abyss_pit" then
+        local crystal = nearby_essence(best, list)
+        if crystal then
+            if cur and cur.key == best.key then
+                core.log("Bot: opening " .. crystal.key .. " before " .. best.key)
+                return switch(cur, crystal, now)
+            end
+            best = crystal
+        end
+    end
     if best and not best.grab and best.module and best.module.id == "expedition" and YIELDS[best.kind] then
         for _, t in ipairs(list) do
             if t.grab then
