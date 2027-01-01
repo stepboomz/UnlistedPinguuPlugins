@@ -495,6 +495,7 @@ function survive.record(ctx, v)
             end
         end
         local parts = {}
+        for _, text in ipairs(Dangers.blasts.note(ctx.pos, ctx.now)) do parts[#parts + 1] = text end
         for name, n in pairs(near) do parts[#parts + 1] = name .. " x" .. n end
         local okG, effects = pcall(core.combat.get_ground_effects, { max_distance = 5, harmful_only = true })
         for _, g in ipairs(okG and type(effects) == "table" and effects or {}) do
@@ -987,6 +988,7 @@ local function roll_spot(pos, toward)
             if okR and type(r) == "table" and r.blocked == false then
                 local g = core.nav.get_danger({ x = math.floor(tx), y = math.floor(ty) })
                 local level = (g and g.high and 2) or (g and g.in_danger and 1) or 0
+                if level == 0 and Dangers.blasts.over({ x = tx, y = ty }) then level = 1 end
                 if level < bl then best, bl = { x = tx, y = ty }, level end
                 if level == 0 then return best, 0 end
             end

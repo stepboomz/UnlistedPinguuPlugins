@@ -1,4 +1,8 @@
+local Blasts = require("bot.evade.blasts")
+
 local D = { live = false, why = "not asked yet", due = nil, shapes = 0 }
+
+D.blasts = Blasts
 
 local OWNER = "bot_dangers"
 local FAST_MS = 25
@@ -99,6 +103,7 @@ end
 
 local function wanted(cfg, row)
     local k = row.kind
+    if k == "delayed" and tostring(row.skill):find("^OnDeath") then return true end
     if DEADLY[row.skill or ""] and cfg.attacks ~= false then return true end
     if k == "projectile" then return cfg.projectiles ~= false end
     if k == "delayed" then return cfg.delayed ~= false end
@@ -139,6 +144,7 @@ end
 
 function D.clear()
     publish({})
+    Blasts.clear()
     D.due, falling = nil, {}
 end
 
@@ -188,6 +194,14 @@ function D.update(ctx, cfg)
         return
     end
     set_live(true)
+    if cfg.on_death ~= false then
+        Blasts.update(ctx.now, rows)
+        local own = Blasts.rows(ctx.pos)
+        if #own > 0 then rows = table.move(rows, 1, #rows, 1, {}) end
+        for _, row in ipairs(own) do rows[#rows + 1] = row end
+    else
+        Blasts.clear()
+    end
     local react = tonumber(cfg.react) or 1
     local list, due = {}, nil
     falling = {}

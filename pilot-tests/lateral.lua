@@ -15,6 +15,7 @@ local issued
 local move={ROLL_LENGTH=20,dist=function(a,b)return math.sqrt((a.x-b.x)^2+(a.y-b.y)^2)end,
     fenced=function()return fenced end,issue=function(cell)issued=cell return true end}
 local function require(name)
+    if name=="bot.evade.blasts" then return {over=function()return false end} end
     if name=="snapshot" then return {threats=function()return {}end} end
     return move
 end

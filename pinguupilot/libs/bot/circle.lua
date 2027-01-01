@@ -1,5 +1,7 @@
 local Move = require("bot.move")
 
+local Blasts = require("bot.evade.blasts")
+
 local Circle = {}
 
 local MIN_NEAR = 12
@@ -77,6 +79,24 @@ function Circle.remnant_step(pos, target, id, now)
     end
 end
 
+-- A roll may not end in a blast that is waiting to go off, nor pass one that is
+-- about to. Whoever stands in one already may roll anywhere that is not worse.
+local PASS_S = 0.8
+
+local function roll_safe(pos, cell, inside)
+    local danger = core.nav.get_danger(cell)
+    if danger and danger.in_danger then return false end
+    if Blasts.over(cell) and not inside then return false end
+    if inside then return true end
+    for _, part in ipairs({ 0.35, 0.7 }) do
+        local at = { x = math.round(pos.x + (cell.x - pos.x) * part), y = math.round(pos.y + (cell.y - pos.y) * part) }
+        if Blasts.over(at, PASS_S) then return false end
+        local there = core.nav.get_danger(at)
+        if there and there.high then return false end
+    end
+    return true
+end
+
 -- Aim along the current player-to-enemy line. Once a roll passes the
 -- enemy the next observation naturally reverses the direction.
 local function toward(pos, target, rolling)
@@ -88,8 +108,12 @@ local function toward(pos, target, rolling)
     local y = pos.y + (target.y-pos.y)*step/d
     local cell = core.nav.find_walkable_cell(math.round(x),math.round(y),0,{reachable=true})
     if not cell or Move.fenced(cell) or not open(pos,cell,"walk") then return nil end
-    local danger = core.nav.get_danger(cell)
-    if danger and danger.in_danger then return nil end
+    if rolling then
+        if not roll_safe(pos, cell, Blasts.over(pos)) then return nil end
+    else
+        local danger = core.nav.get_danger(cell)
+        if danger and danger.in_danger then return nil end
+    end
     return {x=cell.x,y=cell.y,dir=s.dir}
 end
 
@@ -98,6 +122,7 @@ end
 -- way and at the end, same turning direction as before.
 local RING, WAYS, BODY = 18, 16, 5
 local WAY_COST, LAND_COST, TURN_BACK_COST = 9, 3, 8
+local BLAST_COST = 1000
 
 local function around(pos, target)
     local rows = {}
@@ -121,14 +146,15 @@ local function around(pos, target)
         local turn = (pos.x - target.x) * (y - target.y) - (pos.y - target.y) * (x - target.x)
         local dir = turn < 0 and -1 or 1
         if dir ~= s.dir then cost += TURN_BACK_COST end
+        if Blasts.over({ x = x, y = y }) then cost += BLAST_COST end
         found[i] = { x = x, y = y, dir = dir, cost = cost }
     end
     table.sort(found, function(p, q) return p.cost < q.cost end)
+    local inside = Blasts.over(pos)
     for _, f in ipairs(found) do
         local cell = core.nav.find_walkable_cell(math.round(f.x), math.round(f.y), 2, { reachable = true })
         if cell and not Move.fenced(cell) and open(pos, cell, "walk") then
-            local danger = core.nav.get_danger(cell)
-            if not danger or not danger.in_danger then
+            if roll_safe(pos, cell, inside) then
                 s.dir = f.dir
                 return { x = cell.x, y = cell.y, dir = f.dir }
             end
