@@ -2590,7 +2590,11 @@ function M.helper_tick(ctx)
     end
     if ctx.now - h.changed < 3000 or not h.gave_up and (not plugin or plugin.actor_lease) then return "Expedition Helper: finishing rewards" end
     local p = pos_of(det)
-    if not p or dist(ctx.pos,p) > 18 and not h.gave_up then return "Expedition Helper: waiting for return to detonator" end
+    if not p then return "Expedition Helper: waiting for detonator position" end
+    if dist(ctx.pos,p) > 18 and not h.gave_up then
+        Move.to(ctx, p, h.task.key .. ":return-to-detonator", { near = 17 })
+        return "Expedition Helper: returning to detonator"
+    end
     local ps = place_state(h.index)
     if not ps.placement_done then
         begin_detonation(h.task, ctx, s, exc, members_of(ctx, s, footprint(ctx, s, p, exc)))
