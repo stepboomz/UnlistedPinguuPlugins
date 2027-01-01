@@ -1,5 +1,6 @@
 local Pickup = require("bot.pickup")
 
+local MORTUARY_LEVER = "Metadata/Terrain/Maps/Mortuary/Objects/LightSwitch"
 local WALK_KEEP_MS = 4000
 local WALK_FACTOR = 1.6
 local walks = {}
@@ -17,6 +18,19 @@ local function short_walk(ctx, e, radius)
     return walks[id].near
 end
 
+-- Mortuary gates are blockages, but the switch itself is only an interactable.
+local function mortuary_levers(ctx, out)
+    local radius = 120
+    for _, e in ipairs(core.object_manager.get_entities({ path_prefix = MORTUARY_LEVER, max_distance = radius }) or {}) do
+        if e:get_path() ~= MORTUARY_LEVER or not e:is_targetable() then continue end
+        local state, interaction = e:get_state_machine(), e:get_interaction()
+        if not state or state.switch_on ~= 0 or not interaction or not interaction.enabled
+            or interaction.available == false or not short_walk(ctx, e, radius) then continue end
+        local row = Pickup.entity_row(e, "Pull Mortuary lever", 200, { hold = true, confirm = true })
+        if row then out[#out + 1] = row end
+    end
+end
+
 return Pickup.module({
     remember = false,
     id = "doors",
@@ -30,6 +44,7 @@ return Pickup.module({
         local area = core.object_manager.get_current_area()
         local aid = area and area:get_id() or ""
         if aid == "IncursionTemple" or aid == "IncursionTemplePresent" then return out end
+        if aid == "MapMortuary" then mortuary_levers(ctx, out) end
         local radius = ctx.bot.door_search and math.max(mc.radius, 120) or math.max(mc.radius, 60)
         for _, e in ipairs(core.object_manager.get_entities({ max_distance = radius, has_type = "triggerable_blockage" }) or {}) do
             local kind = e:get_kind()
@@ -56,6 +71,10 @@ return Pickup.module({
         return out
     end,
     finished = function(e)
+        if e:get_path() == MORTUARY_LEVER then
+            local state = e:get_state_machine()
+            return state and state.switch_on == 1
+        end
         local okT, t = pcall(e.get_transitionable, e)
         if okT and t then return t.open == true end
         local okI, it = pcall(e.get_interaction, e)

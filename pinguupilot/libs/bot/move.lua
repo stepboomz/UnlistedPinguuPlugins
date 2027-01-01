@@ -1,4 +1,5 @@
 local Blink = require("blink")
+local Blasts = require("bot.evade.blasts")
 
 local Move = {}
 
@@ -1037,6 +1038,7 @@ local function landing(pos, toward, hop)
 end
 
 local function send_blink(ctx, hop, land)
+    if Blasts.over(land) then return false end
     local w, c = world(land), Move.context()
     if not w or not c then return false end
     local r, why = core.combat.use_skill(hop.key, w, c, { flags = Blink.FLAG })
@@ -1557,7 +1559,7 @@ function Move.roll(ctx, cell, gap, quiet, keep)
     local hop = not keep and Blink.ready()
     local land = hop and landing(ctx.pos, cell, hop)
     if land and (dist(ctx.pos, cell) >= hop.range - BLINK_OVERSHOOT or dist(land, cell) <= BLINK_MISS) and send_blink(ctx, hop, land) then return true end
-    if roll_leaves_fence(ctx.pos, cell) then return false end
+    if roll_leaves_fence(ctx.pos, cell) or not Blasts.safe_path(ctx.pos, cell, ROLL_LENGTH) then return false end
     Move.roll_at = now
     local w = world(cell)
     local c = Move.context()
@@ -1578,6 +1580,7 @@ function Move.roll(ctx, cell, gap, quiet, keep)
         end
         core.log("Bot: dodge roll refused: " .. tostring(why))
     end
+    if #Blasts.list > 0 then return false end
     local r = core.movement.set_dodge_roll_state(true, { queued = true })
     if r then
         core.movement.set_dodge_roll_state(false, { queued = true })

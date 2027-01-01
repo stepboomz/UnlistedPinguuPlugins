@@ -80,6 +80,30 @@ function B.over(cell, within)
     return false
 end
 
+-- Test each circle independently. From inside, move outwards without
+-- crossing the centre or entering a second blast. Check the whole segment
+-- for imminent hits, including small circles between the old sample points.
+function B.safe_path(pos, goal, length)
+    if #B.list == 0 then return true end
+    local dx, dy = goal.x - pos.x, goal.y - pos.y
+    local span = math.sqrt(dx * dx + dy * dy)
+    if span < 0.5 then return not B.over(pos) end
+    dx, dy = dx / span, dy / span
+    length = length or span
+    for _, b in ipairs(B.list) do
+        local x, y = b.x - pos.x, b.y - pos.y
+        local radius = b.radius + 1
+        local along = x * dx + y * dy
+        if x*x + y*y <= radius*radius then
+            if along > 0 then return false end
+        else
+            local step = b.t <= 0.8 and math.clamp(along, 0, length) or length
+            if (x - dx*step)^2 + (y - dy*step)^2 <= radius*radius then return false end
+        end
+    end
+    return true
+end
+
 -- For the death log: how old and how far away every blast is.
 function B.note(pos, now)
     local parts = {}

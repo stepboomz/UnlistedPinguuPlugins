@@ -922,6 +922,7 @@ end
 Bot.sub_area = sub_area
 
 local function start_map(area, now)
+    Bot.require_new_map = nil
     Bot.map = {
         id = area:get_id(), name = area:get_name() or area:get_id(), started = now, kills = 0,
         rare_kills = 0, loot = 0, value = 0, value_ex = 0, deaths = 0, exit_reason = nil, entered_at = os.time(),
@@ -976,7 +977,7 @@ local function roll_spot(pos, toward)
             local c, sn = math.cos(a), math.sin(a)
             local land = Move.blink_landing(pos, { x = pos.x + (dx * c - dy * sn) * 10, y = pos.y + (dx * sn + dy * c) * 10 })
             local g = land and core.nav.get_danger(land)
-            if land and not (g and g.in_danger) then return land, 0 end
+            if land and not (g and g.in_danger) and not Dangers.blasts.over(land) then return land, 0 end
         end
     end
     for step = 0, 18 do
@@ -988,6 +989,7 @@ local function roll_spot(pos, toward)
             if okR and type(r) == "table" and r.blocked == false then
                 local g = core.nav.get_danger({ x = math.floor(tx), y = math.floor(ty) })
                 local level = (g and g.high and 2) or (g and g.in_danger and 1) or 0
+                if not Dangers.blasts.safe_path(pos, { x = tx, y = ty }) then continue end
                 if level == 0 and Dangers.blasts.over({ x = tx, y = ty }) then level = 1 end
                 if level < bl then best, bl = { x = tx, y = ty }, level end
                 if level == 0 then return best, 0 end
@@ -1213,6 +1215,10 @@ local function evade(ctx)
             end
             Move.urgent(ctx, safe)
             evading.cell, evading.until_at = { x = safe.x, y = safe.y }, ctx.now + 800
+            if #Dangers.blasts.list > 0 then
+                Bot.status = "evading on foot"
+                return true
+            end
             core.movement.set_dodge_roll_state(true)
             Bot.release_dodge = true
             Bot.status = "dodging"
@@ -2087,6 +2093,7 @@ function Bot.start()
     Bot.loot_watch.reset()
     Bot.running = true
     Bot.stop_after_map, Bot.stop_reason = false, nil
+    Bot.require_new_map = nil
     Bot.phase = "idle"
     Bot.session.started = core.get_update_time()
     Stats.session_start(Store.cfg(), core.get_update_time())
@@ -2156,7 +2163,7 @@ function Bot.stop(reason)
     end
     Bot.running = false
     Bot.stall.reset()
-    if Bot.map then Bot.map.stall_exit = nil end
+    if Bot.map then Bot.map.stall_exit, Bot.map.recovering = nil, nil end
     if Bot.by_id.abyss then Bot.by_id.abyss.cancel_exit() end
     Bot.stopped_at = core.get_update_time()
     Bot.last_stop_time = os.time()
@@ -2172,7 +2179,18 @@ function Bot.stop(reason)
     Bot.event("stopped: " .. tostring(reason))
 end
 
--- The bot's own reasons to stop never end a map halfway: finish it, go home, stop there.
+-- Reuse the stall exit so Depths, portal fallback and map accounting stay in sync.
+function Bot.next_map(reason)
+    local map = Bot.map
+    if not Bot.running or Bot.phase ~= "map" or not map or map.finished or Bot.story_on() then return end
+    if map.recovering then return end
+    map.resume, map.recovering = false, true
+    map.stall_exit = "map error: " .. tostring(reason)
+    Bot.require_new_map = true
+    Move.stop_moving()
+    Bot.event("returning home for the next map: " .. tostring(reason))
+end
+
 function Bot.stop_home(reason)
     if not Bot.running then return end
     if Bot.phase ~= "map" or not Bot.map then return Bot.stop(reason) end
@@ -2326,7 +2344,7 @@ function Bot.tick(now)
     local okF, in_fog = pcall(deadly_fog, ctx)
     if not okF then log_once("deadly fog", "Bot: fog check error: " .. tostring(in_fog)) end
     if okF and in_fog then return end
-    if expedition and expedition.helper_waiting() and Bot.phase == "map" and not Bot.map_new
+    if expedition and not (Bot.map and Bot.map.recovering) and expedition.helper_waiting() and Bot.phase == "map" and not Bot.map_new
         and area_kind(area) == "map" and Bot.enabled(expedition) then
         local ok, note = pcall(expedition.helper_tick, ctx)
         if not Bot.running then return end
@@ -2531,6 +2549,7 @@ function Bot.poll_remote(now)
                 Bot.start()
                 Bot.stop_after_map = r.stop_after == true
                 Bot.stop_reason = type(r.stop_reason) == "string" and r.stop_reason or nil
+                if Bot.stop_reason and Bot.stop_reason:match("^Expedition Helper") then Bot.stop_reason = nil end
                 Bot.event("resumed after a plugin reload")
             end
         end

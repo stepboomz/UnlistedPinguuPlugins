@@ -74,6 +74,16 @@ Blasts.clear() things={} tick(50) assert(Circle.roll_target(target,false))
 -- about to go off half way
 Blasts.list={{x=10,y=0,radius=3,t=0.3}} pos={x=20,y=0} assert(Circle.roll_target({x=10,y=0},false)==nil)
 Blasts.list={{x=10,y=0,radius=3,t=3}} assert(Circle.roll_target({x=10,y=0},false))
+-- Aiming past a blast still lands 20 cells away. Starting inside another
+-- blast must not bypass the landing or segment checks.
+pos={x=0,y=0}
+Blasts.list={{x=-5,y=0,radius=25,t=1},{x=21,y=0,radius=5,t=2}}
+assert(not Blasts.safe_path(pos,{x=80,y=0},20))
+assert(not Blasts.safe_path(pos,{x=-20,y=0},20))
+assert(Blasts.safe_path(pos,{x=0,y=20},20))
+Blasts.list={{x=3,y=0,radius=1,t=0.1}}
+assert(not Blasts.safe_path(pos,{x=20,y=0},20))
+assert(not Circle.roll_target({x=40,y=0},false))
 -- many at once: always answers, never errors
 math.randomseed(4)
 for n=1,300 do

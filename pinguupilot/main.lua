@@ -1249,6 +1249,19 @@ function runner.cast(h, target, location, opts)
     end
     local lateral = item.id == "dodge_roll" and Bot.running and Bot.phase == "map" and tick.target_row
         and (Bot.cfg().clearing.back_forth == true or Bot.cfg().clearing.roll_circle == true) and (item.target or 1) == 1
+    -- A normal cast or key press can aim at a moving target. Only use the
+    -- checked circle/line landing while a blast is within rolling distance.
+    if item.id == "dodge_roll" and Bot.running and Bot.phase == "map" and not lateral then
+        local blasts = require("bot.evade.blasts")
+        if #blasts.list > 0 then
+            local me = core.object_manager.get_local_player()
+            local pos = me and me:get_position()
+            if not pos then return false end
+            for _, blast in ipairs(blasts.list) do
+                if (pos.x-blast.x)^2 + (pos.y-blast.y)^2 <= (blast.radius + OrbMove.ROLL_LENGTH + 1)^2 then return false end
+            end
+        end
+    end
     local tgt
     if lateral then
         tgt = require("bot.circle").roll_target(tick.target_row, Bot.cfg().clearing.roll_circle == true)
@@ -2082,9 +2095,14 @@ Profiles.attach({
 local Trace = require("bot.trace")
 
 local bot_errors = {}
+local failed_ticks = 0
 local function bot_call(name, fn, ...)
     if name ~= "render" and name ~= "page" then Trace.log("bot " .. name) end
     local ok, err = pcall(fn, ...)
+    if name == "tick" then
+        failed_ticks = ok and 0 or failed_ticks + 1
+        if failed_ticks == 3 then Bot.next_map(err) end
+    end
     if not ok and bot_errors[name] ~= err then
         bot_errors[name] = err
         core.log_warning("Co-Pilot bot " .. name .. ": " .. tostring(err))

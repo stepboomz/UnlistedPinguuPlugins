@@ -122,7 +122,7 @@ M.TARGET_NAMES[#M.TARGET_NAMES + 1] = ENCASED_NAME
 local function fresh()
     return {
         declined = {}, skipped = {}, fired = {}, class = {}, prog = {}, records = {}, closest = {}, reach = {},
-        det_pos = {}, missing = {}, scouted = {}, known = {}, dull = {}, later = {},
+        det_pos = {}, missing = {}, scouted = {}, known = {}, dull = {},
         plan = nil, snap = nil, snap_at = -math.huge, scan = nil, scan_at = -math.huge, tasks = {}, refresh_at = -math.huge,
         recipe_values = {}, counts = {}, visited = {}, view = nil, sends = {}, place = {}, rerolled = {}, chain = {}, chain_checked = {}, orbit = nil, sub = nil,
     }
@@ -1588,7 +1588,6 @@ local function refresh(ctx)
     for _, x in ipairs(s.exc) do
         if chain_pending(x.index) and not st.skipped[x.index] then chain_open = true end
     end
-    if mc.helper_f5 then Helper.retry(ctx) end
     -- Helper scouts the markers itself. Once a switch is reachable, do not
     -- keep sending Pilot to each marker before handing it over.
     local helper_site = false
@@ -1796,8 +1795,6 @@ local function logbook_empty(ctx)
     if #s.exc == 0 then return false end
     local sc = scan(ctx)
     if #sc.monsters > 0 or #sc.geodes > 0 then return false end
-    -- The site is all there is in a Logbook. Wait for F5 until the time limit.
-    for _, l in pairs(st.later) do if l.open then return false end end
     for _, c in ipairs(sc.chests) do
         if usable_chest(ctx, c) then return false end
     end
@@ -2437,30 +2434,12 @@ function Helper.can_press(plugin)
         and not (input.paused or input.game_paused or input.ui_open or input.ui_waits)
 end
 
-Helper.RETRY_MS, Helper.RETRIES = 5000, 2
-
--- Leave this site, finish the rest of the map and stop at home. A site without any
--- explosive is tried again when F5 can be sent, for example after the game is focused.
-function Helper.leave(ctx, index, reason, retry)
+function Helper.leave(ctx, index, reason)
     st.helper = nil
     st.skipped[index] = true
     st.refresh_at = -math.huge
-    local l = st.later[index] or { tries = 0 }
-    l.reason, l.at, l.open = reason, ctx.now, retry == true and l.tries < Helper.RETRIES
-    st.later[index] = l
     core.log("Bot: Expedition site " .. tostring(index) .. " left: " .. reason)
-    ctx.bot.stop_home(reason)
-end
-
-function Helper.retry(ctx)
-    for index, l in pairs(st.later) do
-        if l.open and ctx.now - l.at >= Helper.RETRY_MS and Helper.can_press(Helper.plugin()) then
-            l.open, l.tries = false, l.tries + 1
-            st.skipped[index] = nil
-            core.log("Bot: Expedition site " .. tostring(index) .. " can be tried again")
-            ctx.bot.cancel_stop(l.reason)
-        end
-    end
+    ctx.bot.next_map(reason)
 end
 
 function M.helper_failed(ctx, why)
@@ -2476,7 +2455,7 @@ function Helper.start(task, ctx, exc, det_pos)
     end
     local plugin = Helper.plugin()
     if not plugin then
-        Helper.leave(ctx, exc.index, "Expedition Helper unavailable; enable it or turn off Helper F5", count == 0)
+        Helper.leave(ctx, exc.index, "Expedition Helper unavailable; enable it or turn off Helper F5")
         return "done", "Expedition Helper unavailable"
     end
     local state = core.league.expedition.get_state()
@@ -2492,7 +2471,7 @@ function Helper.start(task, ctx, exc, det_pos)
             end
             if ctx.now - ps.deferred_at >= 60000 then
                 ps.deferred_at = nil
-                Helper.leave(ctx, exc.index, "Expedition Helper F5 not sent: " .. reason, true)
+                Helper.leave(ctx, exc.index, "Expedition Helper F5 not sent: " .. reason)
                 return "done", reason
             end
             return "running", "Expedition Helper: " .. reason
@@ -2577,9 +2556,9 @@ function M.helper_tick(ctx)
             return Helper.leave(ctx, h.index, reason)
         end
         if not h.gave_up then
+            if h.count * 2 < h.max then return Helper.leave(ctx, h.index, reason) end
             h.gave_up = ctx.now
             core.log("Bot: Expedition Helper made no progress for 60 s, detonating the " .. h.count .. "/" .. h.max .. " placed explosives")
-            if h.count * 2 < h.max then ctx.bot.stop_home(reason) end
         end
     end
     if h.count == 0 and ctx.now - h.changed >= 15000 then

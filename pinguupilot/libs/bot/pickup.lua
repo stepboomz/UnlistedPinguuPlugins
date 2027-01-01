@@ -117,10 +117,18 @@ function Pickup.module(spec)
         end
         if spec.run then return spec.run(e, task, ctx, st) end
         task.state.sends = task.state.sends or 0
+        if task.state.confirm_until then
+            if ctx.now < task.state.confirm_until then return "running", "waiting for activation" end
+            return "fail", "activation not confirmed"
+        end
         local res, why = ctx.act.interact(ctx, e, task.key, { range = spec.range, force = task.data and task.data.force })
         if res == "sent" then
             task.state.sends = task.state.sends + 1
             if task.state.sends >= (spec.max_sends or MAX_SENDS) then
+                if task.data and task.data.confirm then
+                    task.state.confirm_until = ctx.now + 1500
+                    return "running", "waiting for activation"
+                end
                 st.used[task.entity_id] = true
                 if spec.finish_after_send then return "done", "used" end
                 return "fail", "no reaction"

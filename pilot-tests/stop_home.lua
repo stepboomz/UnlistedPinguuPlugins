@@ -3,7 +3,7 @@ local log,stopped={},nil
 local Bot={running=true,phase="map",map={name="Wharf"},modules={},event=function(t)log[#log+1]=t end,hud={}}
 function Bot.stop(r)Bot.running=false stopped=r end
 function Bot.story_on()return false end
-local Move={reset=function()end}
+local Move={reset=function()end,stop_moving=function()end}
 local Stats={break_due=function()return false end}
 local visit={done={}}
 local function finish_map()Bot.map.finished=true end
@@ -15,11 +15,11 @@ local function reset()
     Bot.running,Bot.phase,Bot.map,Bot.stop_reason,Bot.stop_after_map,stopped=true,"map",{name="Wharf"},nil,false,nil
     visit={done={}}
 end
--- a problem in a map: keeps running, stops at home with the reason
-Bot.stop_home("F5 not sent") Bot.stop_home("second")
-assert(Bot.running and Bot.stop_reason=="F5 not sent" and #log==1)
+-- Explicit stop requests still wait for home.
+Bot.stop_home("story death limit") Bot.stop_home("second")
+assert(Bot.running and Bot.stop_reason=="story death limit" and #log==1)
 finish_map() town_tick(area("Hideout"))
-assert(stopped=="F5 not sent")
+assert(stopped=="story death limit")
 -- a trip to town in the middle of the map is not the end of it
 reset() Bot.stop_home("x") Bot.map.resume=true
 town_tick(area("Hideout"))
@@ -35,4 +35,16 @@ assert(Bot.running and not stopped)
 reset() Bot.phase="town" Bot.stop_home("x") assert(stopped=="x")
 reset() Bot.stop_after_map=true Bot.stop_home("x") finish_map() town_tick(area("Hideout"))
 assert(stopped=="scheduled stop")
-return "stop at home OK"
+reset()
+Bot.map.resume=true
+Bot.next_map("F5 timeout")
+Bot.next_map("another error")
+assert(Bot.map.stall_exit=="map error: F5 timeout" and not Bot.map.resume and Bot.require_new_map)
+finish_map() town_tick(area("Hideout"))
+assert(Bot.running and Bot.phase=="town" and not Bot.map and not stopped)
+reset()
+Bot.stop_after_map=true
+Bot.next_map("helper failed")
+finish_map() town_tick(area("Hideout"))
+assert(stopped=="scheduled stop")
+return "stop and recovery at home OK"

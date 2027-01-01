@@ -1,6 +1,7 @@
 local Rules = require("bot.rules")
 local Items = require("bot.items")
 local Move = require("bot.move")
+local Blasts = require("bot.evade.blasts")
 
 local R = Rules.rule
 
@@ -357,6 +358,7 @@ function M.propose(ctx, out)
     local healthy = ctx.act.pool_share(ctx.me) >= GRAB_MIN_POOL
     for id, f in pairs(st.memory) do
         if not st.used[id] and not ctx.tasks.blacklist["loot:" .. id] then
+            if Blasts.over(f) or not Blasts.safe_path(ctx.pos, f) then continue end
             if fits(f.item) then
                 local far = Move.dist(ctx.pos, f)
                 out[#out + 1] = {
@@ -380,6 +382,7 @@ function M.propose(ctx, out)
     do
         for id, g in pairs(st.gold) do
             if not st.gold_used[id] and not ctx.tasks.blacklist["gold:" .. id] then
+                if Blasts.over(g) or not Blasts.safe_path(ctx.pos, g) then continue end
                 local far = Move.dist(ctx.pos, g)
                 out[#out + 1] = {
                     key = "gold:" .. id, kind = "loot", label = "Looting gold", entity_id = id,

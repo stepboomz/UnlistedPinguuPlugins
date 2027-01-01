@@ -9,7 +9,7 @@ local core={log=function()end,get_update_time=function()return 0 end,
         get_danger=function(c)return {in_danger=unsafe and c.y<0}end}}
 local mover={ROLL_LENGTH=20,dist=d,fenced=function()return false end,issue=function()return true end}
 local function require(name)
-    if name=="bot.evade.blasts" then return {over=function()return false end} end
+    if name=="bot.evade.blasts" then return {over=function()return false end,safe_path=function()return true end} end
     if name=="snapshot" then return {threats=function()
         local out={}
         for _,m in ipairs(mobs)do out[#out+1]={x=m.x,y=m.y,distance=d(pos,m),health_percent=100}end

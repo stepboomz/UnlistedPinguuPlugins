@@ -1579,7 +1579,7 @@ function M.run(ctx)
                     if rank > (st.reuse_rank or 0) then
                         st.reuse_id, st.reuse_rank = e:get_id(), rank
                     end
-                elseif not st.reuse_id and name ~= "" and not finished_here and not name:lower():find("complet", 1, true)
+                elseif not ctx.bot.require_new_map and not st.reuse_id and name ~= "" and not finished_here and not name:lower():find("complet", 1, true)
                     and not (any_completed and (function() local okT, ta = pcall(e.get_target_area, e) return not (okT and ta ~= nil) end)()) then
                     st.reuse_id = e:get_id()
                     ctx.event("an open map is still running (" .. name .. "), going back in")

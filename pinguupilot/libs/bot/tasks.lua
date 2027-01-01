@@ -414,6 +414,7 @@ function Tasks.run(task, ctx)
     if not ok then
         ctx.log_once("run " .. task.module.id, "Bot: " .. task.module.id .. " error: " .. tostring(status))
         Tasks.finish(task, "fail", "error")
+        ctx.bot.next_map(task.module.id .. ": " .. tostring(status))
         return "fail"
     end
     if status == "done" or status == "fail" then Tasks.finish(task, status, note) end
