@@ -72,10 +72,57 @@ local function sync_breaks(bot, now)
         b.jitter, b.web_id, phase, math.max(0,math.ceil(remaining/1000)), bot.last_stop_time, bot.last_break_time)
 end
 
+-- The local dashboard writes one short-lived, allowlisted request at a time.
+local ack, result = "", ""
+local function remote_action(bot, me, action)
+    if action == "start" then
+        if not me:is_alive() or bot.running then return "unavailable" end
+        bot.start()
+        return bot.running and "started" or "unavailable"
+    elseif action == "stop" or (action == "hideout" and bot.running) then
+        if not bot.running then return "unavailable" end
+        bot.stop_home("scheduled stop")
+        return bot.running and "finishing" or "stopped"
+    elseif action == "hideout" then
+        return core.chat.command("hideout", nil, {direct=true}) and "sent" or "unavailable"
+    elseif action == "revive" then
+        if me:is_alive() then return "unavailable" end
+        return core.combat.respawn("checkpoint") and "sent" or "unavailable"
+    elseif action == "logout" then
+        if bot.running then return "stop_first" end
+        return core.logout() and "sent" or "unavailable"
+    end
+    return "unavailable"
+end
+
+local function remote_tick(bot)
+    local me = core.object_manager.get_local_player()
+    if not me then return end
+    local req = core.storage.read_export("pilot-control.txt")
+    if req then
+        local id, stamp, action = req:match("^(%x+)\t(%d+)\t(%a+)$")
+        local age = stamp and os.time() - tonumber(stamp)
+        if id and #id == 32 and id ~= ack and age >= 0 and age <= 7 and core.storage.get("dashboard_command") ~= id then
+            if core.storage.set("dashboard_command", id) then
+                ack = id
+                local ok, reply = pcall(remote_action, bot, me, action)
+                result = ok and reply or "unavailable"
+            end
+        end
+    end
+    local v = me:get_vitals() or {}
+    local hp, es, pos = v.life or {}, v.energy_shield or {}, me:get_position() or {}
+    emit(nil, "remote", hp.current, (hp.max or 0) - (hp.reserved or 0), es.current,
+        (es.max or 0) - (es.reserved or 0), pos.x, pos.y, me:is_alive() and 1 or 0,
+        bot.stop_reason and 1 or 0, ack, result, bot.running and 1 or 0)
+end
+
+
 function Dashboard.tick(bot, now)
     if now < next_at then return end
     next_at = now + 2000
     if core.storage.read_export then
+        if core.object_manager then pcall(remote_tick, bot) end
         local ok, err = pcall(consume_reset, bot, now)
         if not ok and not warned then warned = true core.log("Dashboard reset failed: " .. tostring(err)) end
         if bot.stats and bot.stats.update_breaks then
