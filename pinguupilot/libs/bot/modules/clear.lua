@@ -962,13 +962,21 @@ function M.propose(ctx, out)
             t.interrupt, t.score = true, FREED_SCORE
         end
     end
-    local boss_waits = false
+    local boss_waits, ritual_waits = false, false
     for _, id in ipairs(BEFORE_BOSS) do
         local m = ctx.bot.by_id and ctx.bot.by_id[id]
-        if not bar_fight and m ~= nil and ctx.bot.enabled(m) and m.before_boss(ctx) then boss_waits = true end
+        if not bar_fight and m ~= nil and ctx.bot.enabled(m) and m.before_boss(ctx) then
+            boss_waits = true
+            if id == "ritual" then ritual_waits = true end
+        end
+    end
+    local function blocks_pit(cell)
+        local abyss = ctx.bot.by_id.abyss
+        return not ritual_waits and abyss and abyss.near_pit(cell)
     end
     for _, r in ipairs(st.req.completion) do
-        if not (boss_waits and r.boss and r.cell and Move.dist(ctx.pos, r.cell) > BOSS_WAIT_CELLS) then add(r, "clear_boss", lane) end
+        if not (boss_waits and r.boss and r.cell and Move.dist(ctx.pos, r.cell) > BOSS_WAIT_CELLS)
+            or blocks_pit(r.cell) then add(r, "clear_boss", lane) end
     end
     if hunting then
         for _, r in ipairs(st.req.nearby) do
@@ -980,7 +988,8 @@ function M.propose(ctx, out)
     if c.kill_nearby then
         for _, r in ipairs(st.req.nearby) do add(r, "clear_nearby") end
     end
-    for _, h in ipairs((bar_fight or boss_waits) and {} or st.req.hints) do
+    for _, h in ipairs(bar_fight and {} or st.req.hints) do
+        if boss_waits and not (h.spot and blocks_pit(h.cell)) then continue end
         if h.spot then
             out[#out + 1] = {
                 key = "boss_spot", kind = "boss", label = "Go to " .. tostring(st.boss and st.boss.names[1] or "the boss"), cell = h.cell, spot = h.spot,

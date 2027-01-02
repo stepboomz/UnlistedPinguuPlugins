@@ -663,14 +663,46 @@ function M.propose(ctx, out)
     end
 end
 
+-- Some pits cannot start until the map boss in the same arena dies.
+-- Only expose precise boss targets here; tile hints can span several rooms.
+local function blocked_pit(id, cell)
+    local p = st.pits[id]
+    return p and not p.entered and st.rest_till[id] ~= math.huge
+        and (p.state == STATE_ACTIVE or p.state == nil)
+        and Move.dist(cell, p) <= PIT_CLEAR_RANGE
+end
+
+function M.near_pit(cell)
+    for id in pairs(st.pits) do
+        if blocked_pit(id, cell) then return true end
+    end
+    return false
+end
+
 -- Filter before Route.focus can lock a cached boss hint and hide the pending pits.
 function M.order_tasks(ctx, list)
-    if not M.before_boss(ctx) then return list end
+    local waiting = ctx.abyss_first and M.before_boss(ctx)
+    local clear = ctx.bot.by_id.clear
+    local defer, allow = {}, {}
+    if clear and next(st.pits) and ctx.cfg.clearing.kill_bosses ~= false then
+        for _, boss in ipairs(list) do
+            if boss.module == clear and boss.cell and not boss.unreachable
+                and (boss.boss or boss.completion_icon or boss.key == "boss_spot") then
+                for _, pit in ipairs(list) do
+                    if pit.kind == "abyss_pit" and blocked_pit(pit.entity_id, boss.cell)
+                        and not (clear.map_boss_done and clear.map_boss_done(ctx)) then
+                        defer[pit], allow[boss] = true, true
+                    end
+                end
+            end
+        end
+    end
+    if not waiting and not next(defer) then return list end
     local keep = {}
     for _, t in ipairs(list) do
         local target = t.module.id == "clear" and (t.boss or t.completion_icon or t.key == "boss_spot"
             or t.key:sub(1,10) == "boss_hint:")
-        if not target or t.engaged_boss then keep[#keep + 1] = t end
+        if not defer[t] and (not waiting or not target or t.engaged_boss or allow[t]) then keep[#keep + 1] = t end
     end
     return keep
 end

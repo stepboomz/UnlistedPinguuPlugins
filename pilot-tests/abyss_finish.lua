@@ -117,7 +117,23 @@ local loot={module={id="loot"},kind="loot",key="loot:1",cell=hint.cell}
 local far={module=loot.module,kind="loot",key="loot:2",cell={x=1650,y=517}}
 local order=abyss.order_tasks(ctx,{hint,boss,live,loot})
 check(#order==2 and order[1]==live and order[2]==loot)
+local pending=tasks.proposals[1]
+local spot={module=clear,key="boss_spot",kind="boss",cell=hint.cell}
+check(abyss.near_pit(spot.cell) and not abyss.near_pit(far.cell))
+check(abyss.order_tasks(ctx,{pending,boss})[1]==boss)
+check(abyss.order_tasks(ctx,{pending,spot})[1]==spot)
+check(abyss.order_tasks(ctx,{pending,hint})[1]==pending)
+boss.unreachable=true
+check(abyss.order_tasks(ctx,{pending,boss})[1]==pending)
+boss.unreachable=nil
+boss.cell=far.cell
+check(abyss.order_tasks(ctx,{pending,boss})[1]==pending)
+boss.cell=hint.cell
+map.abyss_pits[1022].state=2
+check(abyss.order_tasks(ctx,{pending,boss})[1]==pending)
+map.abyss_pits[1022].state=1
 dead=true
+check(abyss.order_tasks(ctx,{boss,pending})[1]==pending)
 check(not abyss.boss_cleanup(ctx,{hint,loot}))
 state=4
 tick(25000,false)
