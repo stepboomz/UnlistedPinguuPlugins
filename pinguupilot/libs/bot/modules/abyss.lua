@@ -35,6 +35,7 @@ local SPIRE_DESTROYED = 2
 local PIT_REACHED = 50
 local PIT_RANGE = 200
 local PIT_CLEAR_RANGE = 120
+local PIT_BOSS_RANGE, PIT_EMPTY_MS = 240, 5000
 local PIT_NEAR = 30
 local PIT_OPEN_MS = 15000
 local PATROL_RINGS = { 50, 100 }
@@ -179,6 +180,7 @@ local function note_pit(ctx, id, p, s)
     if s ~= nil and s ~= known.state then
         core.log(string.format("Bot: abyss pit %s at %d,%d: state %s -> %s", tostring(id), p.x, p.y, tostring(known.state), tostring(s)))
         known.state = s
+        known.probe_boss = nil
     end
 end
 
@@ -663,18 +665,41 @@ function M.propose(ctx, out)
     end
 end
 
--- Some pits cannot start until the map boss in the same arena dies.
--- Only expose precise boss targets here; tile hints can span several rooms.
-local function blocked_pit(id, cell)
+-- A quiet, unopened pit can be behind a boss trigger. Expand the search only
+-- after checking for a wave, and never chase a speculative tile on first sight.
+local function blocked_pit(id, cell, hint)
     local p = st.pits[id]
     return p and not p.entered and st.rest_till[id] ~= math.huge
         and (p.state == STATE_ACTIVE or p.state == nil)
-        and Move.dist(cell, p) <= PIT_CLEAR_RANGE
+        and (not hint or p.probe_boss)
+        and Move.dist(cell, p) <= (p.probe_boss and PIT_BOSS_RANGE or PIT_CLEAR_RANGE)
 end
 
-function M.near_pit(cell)
+function M.near_pit(cell, hint)
     for id in pairs(st.pits) do
-        if blocked_pit(id, cell) then return true end
+        if blocked_pit(id, cell, hint) then return true end
+    end
+    return false
+end
+
+function M.pit_boss_spot(spots, done)
+    local nearest, distance
+    for i, cell in ipairs(spots) do
+        if not done[i] then
+            for id, p in pairs(st.pits) do
+                if blocked_pit(id, cell) then
+                    local d = Move.dist(cell, p)
+                    if not distance or d < distance then nearest, distance = i, d end
+                end
+            end
+        end
+    end
+    return nearest
+end
+
+function M.probing_boss()
+    for id, p in pairs(st.pits) do
+        if p.probe_boss and blocked_pit(id, p) then return true end
     end
     return false
 end
@@ -686,11 +711,17 @@ function M.order_tasks(ctx, list)
     local defer, allow = {}, {}
     if clear and next(st.pits) and ctx.cfg.clearing.kill_bosses ~= false then
         for _, boss in ipairs(list) do
+            local hint = boss.key:sub(1,10) == "boss_hint:"
             if boss.module == clear and boss.cell and not boss.unreachable
-                and (boss.boss or boss.completion_icon or boss.key == "boss_spot") then
+                and (boss.boss or boss.completion_icon or boss.key == "boss_spot" or hint) then
                 for _, pit in ipairs(list) do
-                    if pit.kind == "abyss_pit" and blocked_pit(pit.entity_id, boss.cell)
+                    if pit.kind == "abyss_pit" and blocked_pit(pit.entity_id, boss.cell, hint)
                         and not (clear.map_boss_done and clear.map_boss_done(ctx)) then
+                        local p = st.pits[pit.entity_id]
+                        if p.boss_task ~= boss.key then
+                            core.log("Bot: deferring Abyss pit " .. pit.entity_id .. " for " .. boss.key)
+                            p.boss_task = boss.key
+                        end
                         defer[pit], allow[boss] = true, true
                     end
                 end
@@ -842,6 +873,17 @@ local function run_pit(task, ctx)
     end
     local mob, what, left = pit_target(ctx, s, center)
     count_wave(ctx, s, left)
+    local known = st.pits[task.entity_id]
+    if known and (left > 0 or state ~= STATE_ACTIVE) then
+        known.probe_boss = nil
+    elseif known and not known.probe_boss and s.empty_at and ctx.now - s.empty_at >= PIT_EMPTY_MS
+        and ctx.cfg.clearing.kill_bosses ~= false then
+        local clear = ctx.bot.by_id.clear
+        if clear and not clear.map_boss_done(ctx) and clear.boss_state() ~= "none" then
+            known.probe_boss = true
+            core.log("Bot: empty Abyss pit " .. task.entity_id .. ", checking nearby boss arena")
+        end
+    end
     if mob then
         s.last_action, s.patrol_i, s.patrol_target, s.opening_at = ctx.now, 0, nil, nil
         return fight_pit(task, ctx, s, mob, what)

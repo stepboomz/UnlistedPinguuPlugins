@@ -348,6 +348,7 @@ local function scan_boss(ctx)
         st.boss_at = ctx.now
         Trace.log("clear get_boss2")
         info = info or ctx.area:get_boss()
+        if info and info.spots and #info.spots > 0 then st.boss.spots = info.spots end
         local left = 0
         for _, e in ipairs((info and info.entities) or {}) do
             local id = e:get_id()
@@ -627,6 +628,20 @@ local function rebuild(ctx)
             hints, hints_ok = request_boss_hints(ctx)
             req.hints = hints
             if not hints_ok then want_explore = true end
+        end
+    end
+    -- The map overlay can already see the arena before a boss bar exists.
+    -- Request its spot independently of the normal completion/exploration goals.
+    local abyss = ctx.bot.by_id.abyss
+    if abyss and ctx.allows(abyss) and c.kill_bosses ~= false and not M.map_boss_done(ctx) then
+        local spots = st.boss and not st.boss.dead and st.boss.spots or {}
+        local i = abyss.pit_boss_spot(spots, st.spot_done)
+        if i and not ctx.tasks.blacklist.boss_spot then
+            local spot = spots[i]
+            req.hints = { { spot = i, cell = { x = spot.x, y = spot.y } } }
+        elseif abyss.probing_boss() then
+            if not completion then req.completion = request_completion_mobs(ctx) end
+            if not hints then req.hints = request_boss_hints(ctx) end
         end
     end
     if (c.explore_pct or 0) > 0 and (st.explored or 0) * 100 < c.explore_pct then want_explore = true end
@@ -970,9 +985,9 @@ function M.propose(ctx, out)
             if id == "ritual" then ritual_waits = true end
         end
     end
-    local function blocks_pit(cell)
+    local function blocks_pit(cell, hint)
         local abyss = ctx.bot.by_id.abyss
-        return not ritual_waits and abyss and abyss.near_pit(cell)
+        return not ritual_waits and abyss and abyss.near_pit(cell, hint)
     end
     for _, r in ipairs(st.req.completion) do
         if not (boss_waits and r.boss and r.cell and Move.dist(ctx.pos, r.cell) > BOSS_WAIT_CELLS)
@@ -989,7 +1004,7 @@ function M.propose(ctx, out)
         for _, r in ipairs(st.req.nearby) do add(r, "clear_nearby") end
     end
     for _, h in ipairs(bar_fight and {} or st.req.hints) do
-        if boss_waits and not (h.spot and blocks_pit(h.cell)) then continue end
+        if boss_waits and not blocks_pit(h.cell, not h.spot) then continue end
         if h.spot then
             out[#out + 1] = {
                 key = "boss_spot", kind = "boss", label = "Go to " .. tostring(st.boss and st.boss.names[1] or "the boss"), cell = h.cell, spot = h.spot,

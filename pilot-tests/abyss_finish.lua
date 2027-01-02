@@ -22,6 +22,7 @@ local route=(function()
 -- ROUTE
 end)()
 local function require(name)
+    if name=="snapshot" then return {threats=function()return {} end} end
     if name=="bot.route" then return route end
     if name=="bot.move" then return {stop_moving=function()end,dist=function(a,b)return math.abs(a.x-b.x) end,to=function()return "fail","no path" end} end
     if name=="bot.act" then return {position=pit.get_position} end
@@ -108,7 +109,7 @@ mc.explore=true
 ctx.abyss_first=abyss.boss_order(ctx)
 check(ctx.abyss_first)
 local dead=false
-local clear={id="clear",map_boss_done=function()return dead end}
+local clear={id="clear",boss_state=function()return "unknown" end,map_boss_done=function()return dead end}
 ctx.bot.by_id.clear=clear
 local hint={module=clear,key="boss_hint:1",kind="goto",cell={x=1400,y=517},score=900}
 local boss={module=clear,key="fight:3",boss=true,kind="fight",cell=hint.cell,score=990}
@@ -132,6 +133,22 @@ boss.cell=hint.cell
 map.abyss_pits[1022].state=2
 check(abyss.order_tasks(ctx,{pending,boss})[1]==pending)
 map.abyss_pits[1022].state=1
+-- Port: the arena marker exists before a boss fight is proposed.
+local spots={far.cell,spot.cell}
+check(abyss.pit_boss_spot(spots,{})==2)
+check(not abyss.pit_boss_spot(spots,{[2]=true}))
+local savedPos,savedTime=ctx.pos,ctx.now
+ctx.pos=pending.cell
+pending.state={}
+check(abyss.run(pending,ctx)=="running")
+ctx.now+=4999
+check(abyss.run(pending,ctx)=="running" and not abyss.probing_boss())
+ctx.now+=1
+check(abyss.run(pending,ctx)=="running" and abyss.probing_boss())
+check(abyss.order_tasks(ctx,{pending,hint})[1]==hint)
+check(abyss.pit_boss_spot({{x=1581,y=517}},{})==1)
+check(not abyss.pit_boss_spot({far.cell},{}))
+ctx.pos,ctx.now=savedPos,savedTime
 dead=true
 check(abyss.order_tasks(ctx,{boss,pending})[1]==pending)
 check(not abyss.boss_cleanup(ctx,{hint,loot}))
