@@ -7,6 +7,7 @@ $labels = New-Object 'System.Collections.Generic.SortedDictionary[string,string]
 foreach ($file in 'th','controls','home','hud','shared') {
   $entries = $reader.DeserializeObject([IO.File]::ReadAllText("$PSScriptRoot/$file.json"))
   foreach ($k in $entries.Keys) {
+    if ($entries[$k] -match '\?{3,}') { throw "Corrupt translation in $file.json for '$k'" }
     $labels.Add($k,$entries[$k])
   }
 }
