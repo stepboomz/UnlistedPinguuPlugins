@@ -14,7 +14,7 @@ local M = {
     scope = "map",
     text = "Runs Expeditions: scouts markers and detonators, prepares rune remnants (clears around them, picks the recipe), plans the explosive chain, places and detonates it, follows the chain, kills the Expedition monsters and takes the remnant rewards. Also runs standalone rune remnants, Expedition chests and the Verisium Geode, and hunts leftover excavations while the map objective is open.",
     defaults = {
-        enabled = true, min_slots = 0, max_slots = 0, remnant_timeout = 180, leave_empty_logbook = true,
+        enabled = true, helper_scout_div = 2, min_slots = 0, max_slots = 0, remnant_timeout = 180, leave_empty_logbook = true,
         reroll = false, reroll_below = 0, auto_pref_min = 0, auto_black_max = 0,
         preference = "", blacklist = "", relic_always = "", relic_preferred = "", relic_blacklist = "", skip_targets = {},
         show_plan = true, sublevels = false, chain_wait = 3, exact_seconds = 5, grab_range = 30, algorithm = P.DEFAULT_ALGORITHM,
@@ -570,7 +570,7 @@ local function snapshot(ctx)
             local a = states_of(e).activated
             if a == nil then a = r.state end
             local row = {
-                id = id, entity = e, pos = p, state = a, sockets = r.sockets, takeable = r.takeable, chosen = r.chosen,
+                id = id, entity = e, pos = p, state = a, sockets = r.sockets, takeable = r.takeable, chosen = r.chosen, owner = r.owner,
                 panel_open = r.panel_open, can_reroll = r.can_reroll, size = 0, targetable = targetable(e), distance = dist(ctx.pos, p),
             }
             s.remnants[#s.remnants + 1] = row
@@ -2468,11 +2468,80 @@ function M.helper_failed(ctx, why)
     if st.helper then Helper.leave(ctx, st.helper.index, "Expedition Helper: " .. tostring(why)) end
 end
 
-function Helper.start(task, ctx, exc, det_pos)
+-- Scout only expensive, unclaimed rewards before handing movement to Helper.
+-- Divine stacks have an intrinsic value even when the exchange feed is down.
+function Helper.reward_div(ctx, recipe, divine)
+    local count = recipe:match("^%d+SlotDivineOrb(%d+)$")
+    if count then return tonumber(count) end
+    if divine <= 0 then return 0 end
+    return recipe_value(ctx, recipe) / divine
+end
+
+function Helper.scout(ctx, task, s, exc, det_pos, ps)
+    local mc = ctx.mcfg(M.id)
+    local minimum = tonumber(mc.helper_scout_div) or M.defaults.helper_scout_div
+    if minimum <= 0 or #s.remnants == 0 then return false end
+    local q = ps.scout
+    if not q then
+        q = { seen = {}, until_at = ctx.now + 45000 }
+        ps.scout = q
+    end
+    if ctx.now >= q.until_at then return false end
+    local _, black = prefs(mc)
+    local divine = Items.value_ex({id="Metadata/Items/Currency/CurrencyModValues"}) or 0
+    local fp = not in_logbook(ctx) and footprint(ctx, s, det_pos, exc) or nil
+    local best, value, recipe = nil, 0, nil
+    for _, r in ipairs(s.remnants) do
+        if q.id == r.id and r.owner and r.owner ~= 0 and not q.seen[r.id] then
+            core.log("Bot: before F5 remnant " .. r.id .. " owner recorded: " .. tostring(r.owner))
+            q.seen[r.id] = true
+        end
+        if q.seen[r.id] or st.declined[r.id] or st.class[r.id] == "Standalone"
+            or not actionable(r.state) or r.state == 6 or (r.owner and r.owner ~= 0)
+            or not belongs(s, r.pos, det_pos) or not in_scope(ctx, r.pos, fp) then continue end
+        local function consider(id)
+            if type(id) ~= "string" or black[id] then return end
+            local v = Helper.reward_div(ctx, id, divine)
+            if v >= minimum and (v > value or (v == value and r.distance < best.distance)) then
+                best, value, recipe = r, v, id
+            end
+        end
+        if r.chosen then
+            consider(r.chosen)
+        else
+            for _, t in ipairs(r.takeable or {}) do
+                if t.discovered and t.unlocked ~= false then consider(t.recipe) end
+            end
+        end
+    end
+    if not best then return false end
+    local id = best.id
+    if q.id ~= id then
+        q.id, q.started, q.arrived = id, ctx.now, nil
+        core.log(string.format("Bot: before F5 scouting remnant %s %s (%.2f div)", tostring(id), recipe, value))
+    end
+    ps.helper_ready = nil
+    if dist(ctx.pos, best.pos) <= 12 then
+        Move.stop_moving()
+        q.arrived = q.arrived or ctx.now
+        if ctx.now - q.arrived < 1200 then return true, "Waiting for remnant ownership" end
+        core.log("Bot: ownership not confirmed near remnant " .. id .. ", continuing")
+    elseif ctx.now - q.started < 12000 then
+        local res = Move.to(ctx, best.pos, task.key .. ":valuable:" .. id, { near = 8 })
+        if res ~= "fail" then return true, string.format("Scouting %.2f div remnant before F5", value) end
+        core.log("Bot: no path to valuable remnant " .. id)
+    else
+        core.log("Bot: timed out approaching valuable remnant " .. id)
+    end
+    q.seen[id] = true
+    return true, "Checking remaining valuable remnants"
+end
+
+function Helper.start(task, ctx, exc, det_pos, s)
     local ps = place_state(exc.index)
     local count = #exc.deployed
     if not exc.max or exc.max <= 0 or exc.left == nil then return "running", "Waiting for excavation data" end
-    if count == 0 and (exc.current == false or dist(ctx.pos, det_pos) > 12) then
+    if count == 0 and not ps.scout and (exc.current == false or dist(ctx.pos, det_pos) > 12) then
         return move(ctx, task, det_pos, "helper", "Approaching Expedition Helper site", 5)
     end
     local plugin = Helper.plugin()
@@ -2506,6 +2575,13 @@ function Helper.start(task, ctx, exc, det_pos)
         if plugin.actor_lease then return defer("Helper controls movement") end
         local blocked = input_blocker()
         if blocked then return defer(blocked, true) end
+        if not ps.handed_off and not core.input.is_key_down(Helper.key) then
+            local scouting, note = Helper.scout(ctx, task, s, exc, det_pos, ps)
+            if scouting then return "running", note end
+            if exc.current == false or dist(ctx.pos, det_pos) > 12 then
+                return move(ctx, task, det_pos, "helper", "Returning to detonator before F5", 5)
+            end
+        end
         if not ps.helper_ready then
             Move.stop_moving()
             ps.helper_ready = ctx.now + 350
@@ -2522,6 +2598,7 @@ function Helper.start(task, ctx, exc, det_pos)
     else
         core.log("Bot: Expedition Helper resuming existing chain " .. count .. "/" .. exc.max)
     end
+    ps.handed_off = true
     ps.helper_ready, ps.helper_reason, ps.deferred_at = nil, nil, nil
     Move.status = "waiting for Expedition Helper"
     st.helper = { index=exc.index, id=id_of(exc.entity), count=count, max=exc.max, changed=ctx.now, task=task }
@@ -2628,7 +2705,7 @@ local function run_expedition(task, ctx)
     if not det_pos or not targetable(det) then return "done", "detonator used" end
     if detonation_started(det) then return "done", "detonation started" end
     if mc.helper_f5 and st.skipped[exc.index] then return "done", "site left" end
-    if mc.helper_f5 then return Helper.start(task, ctx, exc, det_pos) end
+    if mc.helper_f5 then return Helper.start(task, ctx, exc, det_pos, s) end
     local ps = place_state(exc.index)
     local function use_detonator(suffix, label)
         return interact(ctx, task, det, suffix, label)
@@ -3229,6 +3306,12 @@ function M.settings(mc, W)
     W.toggle(mc, "helper_f5", "Expedition Helper (F5)", "Helper places explosives and selects rewards. Pilot detonates when Helper has nothing left to place.")
     local Bot = require("bot.init")
     local kit, Parts = require("kit"), require("bot.parts")
+    kit.reveal("expedition_helper_scout", mc.helper_f5 == true, function()
+        W.number(mc, "helper_scout_div", "Scout remnants worth at least", {
+            min = 0, max = 100, step = 0.1, decimals = 1, unit = "div",
+            detail = "Before F5, visit rewards at or above this value. 0 = off",
+        })
+    end)
     Parts.switches({
         { t = mc, key = "sublevels", label = "Enter side areas", icon = "log-in", detail = "Sulphur Mines, Gilded Deposit and the like" },
         { t = mc, key = "leave_empty_logbook", label = "Leave empty logbooks", icon = "log-out", detail = "When nothing wanted is left" },
